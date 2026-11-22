@@ -21,13 +21,17 @@ value. Every stage is wired together and reproducible locally.
 ```
  synthetic data --> Spark features --> Optuna + XGBoost --> MLflow registry
  (generate/)        (features/)        (train/)             (Postgres + MinIO)
-                                                                  | alias: production / staging
-                                                                  v
- Grafana <-- Prometheus <-- /metrics <-- FastAPI serving (serve/) +
-                 ^
-                 | push (Pushgateway)
- drift check (monitor/) --> retrain loop (retrain/) --> candidate --> champion vs challenger
- PSI + KS on recent window     severe drift?                          promote only if better
+                                                               |        ^
+                                      load @staging at startup |        |  promote: repoint
+                                                               v        |  production + staging
+ Grafana <-- Prometheus <-- /metrics <-- FastAPI serving (serve/)       |
+                 ^                                                      |
+                 |  push decision metrics (Pushgateway, k8s)            |
+                 |                                                      |
+ retrain job (retrain/, daily CronJob)                                  |
+   drift check (monitor/) --> severe drift? --> train + register --> champion vs candidate
+   PSI + KS per feature       (drift gate)      candidate            on gate holdout, promote
+                                                                     if CI lower bound >= margin
 ```
 
 | Stage | Code | Notes |
