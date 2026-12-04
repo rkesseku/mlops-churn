@@ -93,6 +93,9 @@ def _psi(baseline: np.ndarray, current: np.ndarray, bins: int = DEFAULT_BINS) ->
         # Degenerate feature (nearly constant). No meaningful PSI.
         return 0.0
 
+    # Open the outer bins so current values beyond the baseline range are counted
+    # in the first or last bin instead of being dropped by np.histogram.
+    edges[0], edges[-1] = -np.inf, np.inf
     baseline_counts, _ = np.histogram(baseline, bins=edges)
     current_counts, _ = np.histogram(current, bins=edges)
 

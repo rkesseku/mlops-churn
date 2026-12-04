@@ -165,8 +165,11 @@ def run_cycle(
     existing = store.get(run_id)
     if existing is not None and existing.get("status") != "error":
         log.info("Run %s already recorded (status=%s); skipping", run_id, existing["status"])
+        # Keep the original record's evidence but report the champion as it is now,
+        # which may differ from the one recorded if that run promoted a candidate.
         return DecisionRecord(**{
             **existing,
+            "champion_version": champion,
             "status": "duplicate",
             "detail": "identical inputs already handled "
                       f"(original status: {existing['status']})",

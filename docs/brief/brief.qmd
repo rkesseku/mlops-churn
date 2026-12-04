@@ -4,168 +4,197 @@ csl: apa.csl
 citeproc: true
 link-citations: true
 link-bibliography: true
-linkcolor: "#1f4e9e"
+linkcolor: "#1a3d7c"
 format:
   typst:
     papersize: us-letter
-    margin: {x: 0.9in, y: 0.85in}
+    margin: {x: 1in, top: 1in, bottom: 0.95in}
     fontsize: 10.5pt
-    section-numbering: "1."
+    mainfont: "Libertinus Serif"
+    section-numbering: "1.1"
     toc: false
-    page-numbering: "1 / 1"
 ---
 
 ```{=typst}
+#set text(font: "Libertinus Serif", size: 10.5pt, hyphenate: true, lang: "en")
+#set par(justify: true, leading: 0.6em, spacing: 0.95em, first-line-indent: (amount: 1.2em, all: false))
+#show raw: set text(font: "DejaVu Sans Mono", size: 8.6pt)
+#show link: set text(fill: rgb("#1a3d7c"))
+#show cite: set text(fill: rgb("#1a3d7c"))
 #show <refs>: set par(hanging-indent: 0.5in, first-line-indent: 0pt, justify: false)
-#set text(hyphenate: false)
 #set bibliography(title: "References")
-#show cite: set text(fill: rgb("#1f4e9e"))
+#show bibliography: set text(size: 9.5pt)
 #show bibliography: set par(justify: false)
-// Three-rule tables (top, below header, bottom) and bold "Figure N" / "Table N" labels
-#set table.hline(stroke: 0.6pt)
-#show table: it => box(stroke: (top: 1pt, bottom: 1pt), it)
-#show figure.caption: it => context [#strong[#it.supplement~#it.counter.display(it.numbering)#it.separator]#it.body]
+// Headings: black, numbered, compact
+#show heading: set text(fill: black)
+#show heading.where(level: 1): it => block(above: 1.35em, below: 0.7em)[#set text(size: 12pt, weight: "bold"); #it]
+#show heading.where(level: 2): it => block(above: 1.1em, below: 0.55em)[#set text(size: 10.5pt, weight: "bold", style: "italic"); #it]
+#show heading.where(level: 3): it => block(above: 0.9em, below: 0.4em)[#set text(size: 10.5pt, weight: "regular", style: "italic"); #it]
+// Booktabs tables, captions above tables and below figures, 9.5pt captions with bold labels
+#set table.hline(stroke: 0.5pt)
+#show table: it => box(stroke: (top: 0.9pt, bottom: 0.9pt), it)
+#show table: set text(size: 9.3pt)
 #show table: set par(justify: false)
-#show heading.where(level: 1): it => block(above: 1.2em, below: 0.6em)[
-  #set text(fill: rgb("#1f4e9e"), size: 14pt, weight: "bold")
-  #it
+#show figure.where(kind: table): set figure.caption(position: top)
+#show figure.caption: set text(size: 9.3pt)
+#show figure.caption: set par(justify: true, first-line-indent: 0pt)
+#show figure.caption: it => context [#strong[#it.supplement~#it.counter.display(it.numbering).] #it.body]
+#set figure(gap: 0.8em)
+#show figure: set block(above: 1.3em, below: 1.3em)
+#set list(indent: 0.9em, body-indent: 0.5em)
+#set enum(indent: 0.9em, body-indent: 0.5em)
+// Running head from page 2, centered page number
+#set page(
+  header: context { if counter(page).get().first() > 1 [
+    #set text(size: 8.5pt, fill: rgb("#555555"))
+    #smallcaps[R. Kesseku] #h(1fr) #emph[MLOps Churn Platform]
+    #v(-0.55em) #line(length: 100%, stroke: 0.4pt + rgb("#999999"))
+  ] },
+  numbering: "1",
+  number-align: center,
+)
+#let keyresults(body) = block(width: 100%, inset: (x: 10pt, y: 8pt), stroke: (top: 0.6pt, bottom: 0.6pt), above: 1em, below: 1.2em)[
+  #set text(size: 9.6pt)
+  #set par(first-line-indent: 0pt, justify: false)
+  #text(weight: "bold", size: 9.6pt)[Key results] \
+  #body
 ]
-#show heading.where(level: 2): set text(fill: rgb("#2d2d2d"), size: 11.5pt)
-#let glance(body) = block(fill: rgb("#eef3fb"), stroke: (left: 3pt + rgb("#1f4e9e")), inset: 10pt, radius: 2pt, width: 100%, body)
-// Header: red title, subtitle, author, repository link
+// Title block
 #align(center)[
-  #set par(justify: false)
-  #text(size: 17pt, weight: "bold", fill: rgb("#b91c1c"))[MLOps Churn Platform]
-  #v(0.5em)
-  #text(size: 12pt, weight: "bold")[From synthetic data to a drift-triggered retrain job that only promotes a model if it beats the current one]
+  #set par(justify: false, first-line-indent: 0pt)
+  #v(0.2em)
+  #text(size: 16.5pt, weight: "bold")[MLOps Churn Platform]
+  #v(0.35em)
+  #text(size: 11.5pt, style: "italic")[A drift-triggered retrain loop that promotes a new churn model only when it beats the live one on a shared holdout]
   #v(0.9em)
   #text(size: 11pt)[Reagan Kesseku, Ph.D.]
   #linebreak()
-  #text(size: 10pt)[#link("https://github.com/rkesseku/mlops-churn")[github.com/rkesseku/mlops-churn]]
-  #v(0.45em)
-  #text(size: 9.5pt)[#emph[Keywords:] MLOps, model registry, drift detection, automated retraining, churn prediction]
+  #text(size: 9.5pt)[Independent portfolio project #h(0.4em)·#h(0.4em) #link("https://github.com/rkesseku/mlops-churn")[github.com/rkesseku/mlops-churn]]
+  #v(0.2em)
 ]
-#v(0.5em)
+#v(0.6em)
+#pad(x: 0.45in)[
+  #set text(size: 9.6pt)
+  #set par(first-line-indent: 0pt, justify: true)
+  #align(center)[#text(weight: "bold", size: 9.6pt)[Abstract]]
+  #v(-0.2em)
+  A churn model is useful only while the customers it scores resemble the customers it was trained on. This project builds an end-to-end MLOps platform on synthetic subscription data that can retrain, compare and swap models safely when the data shifts. Spark builds the features, Optuna tunes XGBoost, MLflow holds the model registry, FastAPI serves the model in Docker, and Kubernetes manifests and Prometheus/Grafana monitoring complete the stack. A drift check (PSI and KS) triggers a retrain job, which promotes a candidate only when the lower bound of a paired-bootstrap interval for its AUC gain over the live model reaches a set margin on a holdout reserved for that decision. In a small run (30,000 synthetic customers, 8 Optuna trials) the live model reached test AUC 0.790. The gate rejected a deliberately weaker candidate (gate AUC 0.785 vs 0.800, difference −0.015, 95% CI −0.021 to −0.009) and skipped an identical re-run. The run exercises the control flow on synthetic data and says nothing about real churn performance.
+  #v(0.3em)
+  #emph[Keywords:] MLOps, model registry, drift detection, automated retraining, churn prediction
+]
 ```
 
 ```{=typst}
-#glance[
-*At a glance* \
-*Problem:* A model that predicts customer churn is only useful while the customers it sees still look like the customers it was trained on. Most projects stop at a notebook. This one asks how to retrain, compare and swap a model safely when the data shifts. \
-*What I built:* An end-to-end MLOps platform on synthetic data. It covers Spark feature engineering, XGBoost tuned with Optuna, an MLflow model registry, a FastAPI prediction service in Docker, Kubernetes manifests, Prometheus/Grafana monitoring, and a drift check (PSI and KS) that triggers a retrain job. The job promotes the new model only if, on a dedicated holdout, the lower bound of a paired-bootstrap interval for its gain over the current model clears a set margin. \
-*Headline result:* On a small run I executed for this brief (30,000 synthetic customers, 8 Optuna trials), the model reached test AUC 0.790. The drift check flagged mild-to-strong input drift. A deliberately weaker candidate was rejected on the separate gate split (AUC 0.785 vs 0.800, difference −0.015, 95% CI −0.021 to −0.009), and a re-run on identical inputs was recognised as a duplicate and skipped. The test suite (100 tests) passes. \
-*Stack:* Python, PySpark, XGBoost, Optuna, MLflow, FastAPI, Docker, Kubernetes (kustomize), Prometheus, Grafana, GitHub Actions. \
-*Repo:* #link("https://github.com/rkesseku/mlops-churn")[github.com/rkesseku/mlops-churn]
+#keyresults[
+- Test AUC 0.790, PR-AUC 0.587 and log loss 0.466 on 4,464 held-out synthetic customers.
+- Weaker candidate rejected at the promotion gate: AUC difference −0.015, 95% CI [−0.021, −0.009].
+- Drift check flags injected covariate drift (`contract_type` PSI 0.393) and nothing on a fresh sample.
+- 101 tests pass. Stack: PySpark, XGBoost, Optuna, MLflow, FastAPI, Docker, Kubernetes, Prometheus, Grafana.
 ]
+```
+
+```{=typst}
+#set figure(placement: auto)
 ```
 
 # The problem
 
-Companies that sell subscriptions want to know which customers are about to leave, so they can act before it happens. A churn model scores each customer with a probability of leaving. Building such a model once is the easy part. The hard part comes afterwards. Customer behaviour shifts (after a pricing change, say, or with a new contract mix), the model's inputs drift away from what it learned, and its predictions quietly get worse. Nobody notices until the retention team stops trusting the scores.
+Subscription businesses want to know which customers are about to leave so they can act first. A churn model gives each customer a probability of leaving. Building it once is the easy part. Customer behavior shifts after a pricing change or a new contract mix, the inputs drift away from what the model learned, and its predictions quietly get worse. Nobody notices until the retention team stops trusting the scores.
 
-A production system therefore has to answer four questions that a notebook never does:
-
-- **Which model is live right now?** (a registry with named aliases such as `staging` and `production`)
-- **Has the data changed?** (statistical drift checks against the training-time data)
-- **Is a retrained model actually better?** (a champion/challenger comparison on one shared holdout, backed by an interval rather than a hunch)
-- **Can this happen automatically without making things worse?** (explicit gates, an audit record per decision, and safe re-runs)
-
-This project builds those pieces and wires them together so the lifecycle can be run and tested locally. The data is synthetic by design, because synthetic data is reproducible, can carry injected drift on demand, and involves no real customer information. The package has one module per stage (`generate`, `features`, `train`, `serve`, `monitor`, `retrain`). Docker, Prometheus/Grafana and Kubernetes configuration sit alongside it, together with a CI workflow.
+A production system therefore has to answer four questions that a notebook never does. Which model is live right now? Has the data changed since training? Is a retrained model actually better, judged on a shared holdout with an interval rather than a hunch? And can all of this run automatically without making things worse? This project builds the pieces that answer those questions and wires them together so the whole lifecycle runs and is tested locally. The data is synthetic by design. It is reproducible, can carry injected drift on demand and contains no real customer information.
 
 # Approach
 
 ## Architecture
 
-![Architecture overview. Blue: the training and serving path. Orange: the drift-triggered retrain loop, which closes the cycle by repointing a registry alias.](figures/architecture.png){#fig-arch width=80%}
+@fig-arch shows the two paths through the system. The training and serving path turns raw customers into a registered model behind an API. The retrain loop watches incoming data and, when it drifts, trains a challenger and decides whether it replaces the live model. A model registry with named aliases (`staging`, `production`) connects the two, so promotion and rollback both amount to repointing a name.
 
-## How the pieces fit together
+![Architecture overview. Blue boxes form the training and serving path. Orange boxes form the drift-triggered retrain loop, which closes the cycle by repointing a registry alias.](figures/architecture.png){#fig-arch width=82%}
+
+## Components
+
+@tbl-stages lists what each stage does and where it lives in the repository. Two choices matter for the results that follow. The PySpark job makes a four-way split, so a *gate* holdout exists for promotion decisions alone and the final test split is never used to choose between models. Optuna [@akiba2019] searches XGBoost [@chen2016xgboost] hyperparameters with the TPE sampler and logs every trial to MLflow [@zaharia2018].
 
 | Stage | What it does | Where |
-|---------------------|-----------------------------------------------------|--------------------------|
-| Data | Generates synthetic customers (14 behavioural and billing features, an id, a timestamp and a churn label). Can inject covariate, label or concept drift at a chosen strength. | `generate/` |
-| Features | PySpark job adds derived features (charge ratio, engagement score, support calls per login, a risk flag, imputed values) and makes a 60/15/10/15 train / validation / gate / test split. | `features/` |
-| Training | Optuna [@akiba2019] (TPE sampler) searches XGBoost [@chen2016xgboost] hyperparameters. Every trial is logged to MLflow, and the best setting is refit on the full training set and registered. | `train/` |
-| Registry | MLflow [@zaharia2018] with Postgres and MinIO. Models are referenced by alias, so promotion is just repointing a name. | `docker-compose.yml` |
+|:---------------------|:-----------------------------------------------------|:--------------------------|
+| Data | Generates synthetic customers (14 behavioral and billing features, an id, a timestamp and a churn label). Can inject covariate, label or concept drift at a chosen strength. | `generate/` |
+| Features | A PySpark job adds derived features (charge ratio, engagement score, support calls per login, a risk flag, imputed values) and makes a 60/15/10/15 train / validation / gate / test split. | `features/` |
+| Training | Optuna (TPE sampler) searches XGBoost hyperparameters on the validation split. The best setting is refit on the full training set and registered. | `train/` |
+| Registry | MLflow with Postgres and MinIO. Models are referenced by alias, so promotion means repointing a name. | `docker-compose.yml` |
 | Serving | FastAPI with `/predict`, `/predict_batch`, `/health`, `/metrics` and `/drift/score`. Loads the registry model once at startup. | `serve/` |
-| Monitoring | Prometheus scrapes the service and a provisioned Grafana dashboard shows it. | `prometheus/`, `grafana/` |
-| Drift and retrain | PSI and KS per feature, a severity gate, training, a promotion gate, and a JSON decision record. | `monitor/`, `retrain/` |
-| Deployment | Kustomize base plus a local overlay: Deployment with probes, Service, autoscaler, daily CronJob, Pushgateway. | `k8s/` |
+| Monitoring | Prometheus scrapes the service and a provisioned Grafana dashboard displays it. | `prometheus/`, `grafana/` |
+| Drift and retrain | PSI and KS per feature, a severity gate, training, a promotion gate and a JSON decision record. | `monitor/`, `retrain/` |
+| Deployment | Kustomize base plus a local overlay with a Deployment (with probes), Service, autoscaler, daily CronJob and Pushgateway. | `k8s/` |
 
-: The stages of the platform. {#tbl-stages tbl-colwidths="[15,63,22]"}
-
-# Design decisions and rationale
-
-## Drift detection: two complementary tests
-
-Each numeric feature is scored with the **Population Stability Index (PSI)** and a **two-sample Kolmogorov-Smirnov (KS) test**. Categorical and boolean features use a categorical PSI. PSI bins the baseline into deciles and measures how the new data redistributes across them. I use the common rule of thumb (below 0.10 stable, 0.10 to 0.25 moderate, above 0.25 severe) as the severity scale. KS gives a significance-aware view, and a feature is classed severe by KS only when the p-value is below 0.001 and the statistic exceeds 0.1.
-
-## Two separate gates
-
-The retrain loop (@fig-flow) makes two decisions, kept as pure functions (no MLflow or Spark imports) so that they can be unit-tested with fakes.
-
-1. **Drift gate.** Retrain only if at least `min_severe_features` distinct features are severe (default 1). A `--force` flag bypasses this gate, and a `--dry-run` flag stops the run after it.
-2. **Promotion gate.** Candidate and champion are scored on the *same* gate split, a holdout used only for promotion decisions. The final test split is scored once per training run, and the gate refuses to use it, so repeated decisions do not wear it out. A paired bootstrap [@efron1993] resamples the gate rows (1,000 draws by default), scoring both models on each resample, and gives a 95% interval for the improvement. The candidate is promoted only if the interval's *lower bound* clears the margin (default 0.002 AUC), so a gain within holdout noise is rejected. PR-AUC and log loss are also supported, with log loss treated as lower-is-better. If no champion exists, the candidate is promoted. Rejected versions are tagged in the registry.
-
-![The retrain decision path. Every outcome writes a JSON decision record, including skips, dry runs and errors. The one exception is a duplicate run, which only reports the record already on file.](figures/retrain_flow.png){#fig-flow width=76%}
-
-## Safe automation
-
-- **Idempotency.** The run id is a hash of the data-window fingerprints and the decision-relevant configuration, and it deliberately excludes the champion version. Re-running on unchanged inputs returns `duplicate` without retraining, even after a promotion, while a run whose earlier record is `error` is retried.
-- **Audit trail.** One atomically written JSON file per run records status, drift detail, both metric values, the improvement interval, versions and configuration.
-
-# Results
-
-All numbers below come from code I ran for this brief at small scale (`docs/brief/run_experiments.py`, output in `results.json`). The run used 30,000 synthetic customers with a 27.4% churn rate, features built with the repository's own Spark transforms, a local SQLite-backed MLflow store in a temporary directory, and the real orchestrator and MLflow backend. Treat it as a smoke-scale demonstration rather than a benchmark.
-
-The splits have 18,101 / 4,420 / 3,015 / 4,464 train / validation / gate / test rows, with 25 columns after feature engineering. Optuna ran 8 trials on 15,000-row subsamples. **On the test split the champion (v1) reaches AUC 0.790, PR-AUC 0.587 and log loss 0.466.** On the gate split it scores AUC 0.800.
-
-![Left: the 8 Optuna trials. Centre: test-split ROC. Right: XGBoost feature importance. Contract type, tenure and the engineered no-renew flag rank highest.](figures/training.png){#fig-train width=78%}
+: The stages of the platform. Each stage is one Python module or one configuration folder, and CI runs lint, unit tests, a Spark job and manifest validation. {#tbl-stages tbl-colwidths="[15,63,22]"}
 
 ## Drift detection
 
-I generated a fresh baseline-like sample and covariate-drifted samples (older customer base, fewer month-to-month contracts) at increasing strength, and scored each against the training-time data. A fresh sample with no injected drift flagged nothing. At strength 1.0, `contract_type` reached PSI 0.393 (severe), while `tenure_months` and `total_charges` were severe by the KS test (statistics 0.154 and 0.141) and moderate by PSI (0.141 and 0.107).
+Each numeric feature is scored with the Population Stability Index (PSI) and a two-sample Kolmogorov-Smirnov (KS) test, and categorical or boolean features use a categorical PSI. PSI bins the baseline into deciles and measures how the new data redistributes across them, with the two outer bins left open so that values beyond the training range still count. I use the common rule of thumb (below 0.10 stable, 0.10 to 0.25 moderate, above 0.25 severe). KS adds a significance-aware view, and it classes a feature as severe only when the p-value is below 0.001 and the statistic exceeds 0.1. With samples of 30,000 rows almost any shift is significant, so in practice the statistic threshold does the work.
 
-![Per-feature PSI against the 0.10 and 0.25 thresholds (left), and the number of features flagged by either test (right).](figures/drift_psi.png){#fig-drift width=70%}
+## Two gates and safe automation
+
+The retrain loop (@fig-flow) makes two decisions. Both are pure functions with no MLflow or Spark imports, so unit tests can exercise them with fakes. The *drift gate* retrains only if at least `min_severe_features` distinct features are severe (default 1). A `--force` flag bypasses it, and a `--dry-run` flag stops the run after it.
+
+The *promotion gate* scores candidate and champion on the same gate split. A paired bootstrap [@efron1993] resamples the gate rows 1,000 times, scores both models on each resample and gives a 95% interval for the AUC improvement. The candidate is promoted only if the interval's lower bound is at least the margin (default 0.002 AUC), so a gain that sits within holdout noise is rejected. The gate also supports PR-AUC and log loss (lower is better). If no champion exists, the candidate is promoted, and rejected versions are tagged in the registry. The test split is scored on every training run but never enters a decision, so repeated decisions do not wear it out.
+
+![The retrain decision path. Every outcome writes a JSON decision record, including skips, dry runs and errors. A duplicate run is the one exception. It only reports the record already on file.](figures/retrain_flow.png){#fig-flow width=92%}
+
+Two mechanisms make the loop safe to schedule. The run id hashes the data-window fingerprints and the decision-relevant configuration and deliberately leaves out the champion version, so a re-run on unchanged inputs returns `duplicate` without retraining, even after a promotion. A run whose earlier record is `error` is retried. Each run also writes one JSON file atomically, recording status, drift detail, both metric values, the improvement interval, versions and configuration.
+
+# Results
+
+Every number below comes from a small-scale run I made for this brief (`docs/brief/run_experiments.py`, output in `results.json`). It used 30,000 synthetic customers with a 27.4% churn rate, features built with the repository's own Spark transforms, and the real orchestrator against a local SQLite-backed MLflow store in a temporary directory. It is a smoke-scale demonstration, not a benchmark.
+
+## Champion model
+
+The splits have 18,101 / 4,420 / 3,015 / 4,464 train / validation / gate / test rows, with 25 columns after feature engineering. Optuna ran 8 trials on one 15,000-row subsample of the training split. On the test split the champion (v1) reaches AUC 0.790, PR-AUC 0.587 and log loss 0.466, and on the gate split it scores AUC 0.800. The validation split drove both trial selection and early stopping, so its best AUC (0.800) is optimistic, and the test figure is the clean estimate. @fig-train shows that the search gained little after the fourth trial and that contract type, tenure and the engineered no-renew flag carry most of the signal, which matches how the generator builds churn.
+
+![Left, validation AUC for the 8 Optuna trials (dots) and the best so far (line). Center, the test-split ROC curve. Right, XGBoost feature importance, led by contract type, tenure and the engineered no-renew flag.](figures/training.png){#fig-train width=94%}
+
+## Drift detection
+
+I generated a fresh sample with no injected drift and covariate-drifted samples (an older customer base with fewer month-to-month contracts) at increasing strength, then scored each against the training-time data. The fresh sample flagged nothing, so the check does not raise false alarms on sampling noise at this sample size. At strength 1.0, `contract_type` reached PSI 0.393 (severe). `tenure_months` and `total_charges` were severe by the KS test (statistics 0.154 and 0.141) and moderate by PSI (0.141 and 0.107). The two tests therefore disagree at the margin, which is why the gate counts a feature as severe if either test says so (@fig-drift).
+
+![Left, per-feature PSI at each drift strength against the 0.10 and 0.25 thresholds. Right, the number of features flagged by either test. The count rises from none on the fresh sample to three at the strongest drift.](figures/drift_psi.png){#fig-drift width=94%}
 
 ## Retrain decisions
 
-I then ran the real orchestrator against that champion, using covariate drift of strength 0.8 as the "current" data.
+I then ran the real orchestrator against that champion, with covariate drift of strength 0.8 as the "current" data (@tbl-scen). The weaker candidate came from a one-trial search, so its hyperparameters were a single untuned draw. Its weakness is engineered for the demonstration and has nothing to do with the drift.
 
 | Scenario | Outcome | Evidence |
-|-----------------------------------------|-----------|------------------------------------------------|
+|:-----------------------------------------|:-----------|:------------------------------------------------|
 | No drift (fresh baseline) | `no_drift` | 0 severe features, nothing trained |
 | Drift, dry run | `dry_run` | Severe: tenure and total charges. Nothing trained |
 | Drift, weaker candidate, margin 0.002 | `rejected` | Gate AUC 0.785 vs 0.800, Δ −0.015 (CI −0.021, −0.009) |
 | Drift, same-recipe candidate, margin 0 | `promoted` | AUC tie, CI [0, 0]. Aliases now point to v3 |
 | Identical inputs re-run | `duplicate` | Skipped, original status reported |
 
-: Retrain outcomes from the real orchestrator and MLflow backend. Promotion comparisons use the 3,015-row gate split and a 1,000-draw paired bootstrap. {#tbl-scen}
+: Retrain outcomes from the real orchestrator and MLflow backend. Every scenario ends in the intended state, and the weaker candidate is rejected because its whole interval lies below zero. Comparisons use the 3,015-row gate split and a 1,000-draw paired bootstrap. {#tbl-scen tbl-colwidths="[39,12,49]"}
 
-The tie in row 4 needs a careful reading. The candidate was trained on the same features as the champion, so it reproduced the same model exactly. Both models give identical scores on every gate row, so every bootstrap draw has a difference of exactly 0 and the interval is [0, 0]. With margin 0 an exact tie passes the gate (a lower bound of 0 is at least 0), which is why the production default is a small positive margin. A candidate that differs from the champion only by holdout noise would have an interval straddling zero and be rejected even if its point estimate cleared the margin. The unit tests cover that case.
+The tie in row 4 needs a careful reading. The candidate was trained on the same features as the champion, so it reproduced the same model exactly. Both models give identical scores on every gate row, every bootstrap draw has a difference of exactly 0, and the interval is [0, 0]. With margin 0 an exact tie passes the gate (a lower bound of 0 is at least 0), which is why the production default is a small positive margin. A candidate that differs from the champion only by holdout noise would have an interval straddling zero and would be rejected even if its point estimate cleared the margin. The unit tests cover that case.
 
-# What this demonstrates
+What these scenarios do not show matters as much. Both candidates were trained and gated on the original feature splits, because the retrain job does not yet bundle a feature refresh. The gate therefore compared models on pre-drift data, and the scenarios test the decision logic and its bookkeeping rather than whether the gate picks the better model after a real shift.
 
-- **Lifecycle thinking.** The model is surrounded by registry aliases, a promotion gate, rollback via aliases and an audit record per decision.
-- **Defensible automation.** There are two explicit gates, idempotent runs and an error-retry path. A candidate is promoted only when a paired-bootstrap lower bound clears a margin on a holdout kept apart from the final test set. The decision logic is isolated from infrastructure so that it can be tested with fakes.
-- **Engineering hygiene.** 100 tests pass locally (including Spark tests). CI runs lint, unit tests on Python 3.10 and 3.11, a separate Spark job, and manifest validation with `kubeconform`.
+# What this means in practice
+
+The model sits inside the machinery a team needs to run it for months: registry aliases for promotion and rollback, a promotion gate backed by an interval, and an audit record for every decision. Two explicit gates, idempotent runs and an error-retry path make the loop safe to put on a schedule, and because the decision logic is isolated from infrastructure it is tested with fakes rather than a live cluster. The engineering is checked continuously. 101 tests pass locally, Spark tests included, and CI runs lint, unit tests on Python 3.10 and 3.11, a separate Spark job, and manifest validation with `kubeconform`.
 
 # Limitations and next steps
 
-**Limitations (stated plainly).**
-
-- **Synthetic data only.** Results say nothing about real churn performance. My run is small (8 trials, 30,000 rows) and its AUC of 0.790 should not be read as the model's ceiling. I did not run the full-scale workflow.
-- **Kubernetes is structurally tested but not deployed.** The manifests are parsed, cross-checked by tests and validated in CI, but they have not been applied to a live cluster. The README lists this as open.
-- **No hot reload.** Serving loads the model at startup, so a promoted model only reaches users after a pod restart (for example `kubectl rollout restart deploy/churn-serving`).
-- **Feature refresh is not bundled in the CronJob.** Spark feature generation for a new window must be supplied through `--features-cmd` or an upstream job. In my scenarios the candidate was trained on the existing features, which is why the same-recipe candidate tied.
-- **Only input drift is monitored.** I also generated label drift (churn rate rising from 27.4% to 44.1%) and concept drift (a change in price sensitivity, churn rate 27.9%) at strength 0.6, and the feature-level check flagged nothing for either. Detecting those needs labelled outcomes and performance monitoring, which this project does not have.
+- **Synthetic data only.** Results say nothing about real churn performance. My run is small (8 trials, 30,000 rows), and its AUC of 0.790 should not be read as the model's ceiling. I did not run the full-scale workflow.
+- **Gate evidence is narrower than it looks.** The bootstrap covers resampling of gate rows but not the variance of retraining, so holdout noise is unlikely to trigger a swap but can still do so. The gate split is also reused across cycles, which raises the false-promotion rate over many decisions, and a feature refresh that re-splits new data could move the champion's training rows into the gate.
+- **Kubernetes is structurally tested but not deployed.** Tests parse and cross-check the manifests and CI validates them, but they have not been applied to a live cluster.
+- **No hot reload.** Serving loads the model at startup, so a promoted model reaches users only after a pod restart (for example `kubectl rollout restart deploy/churn-serving`).
+- **Feature refresh is not bundled in the CronJob.** Spark feature generation for a new window must come through `--features-cmd` or an upstream job. The run id also leaves out the training recipe, so a changed recipe on unchanged data is skipped as a duplicate.
+- **Only input drift is monitored.** I also generated label drift (churn rate rising from 27.4% to 44.1%) and concept drift (a change in price sensitivity, churn rate 27.9%) at strength 0.6, and the feature-level check flagged neither. Catching those needs labeled outcomes and performance monitoring, which this project does not have.
 - **Environment note.** Spark's Parquet writer needs winutils on Windows, so in my run Spark computed the features and pandas wrote the split files.
 
-**Next steps.** I would first apply the manifests to a kind cluster and add automatic serving reload after promotion. The retrain job should also bundle the Spark feature refresh. Beyond that, delayed-label performance monitoring and a shadow or canary stage between challenger and champion would close the remaining gaps.
+The next steps follow from these gaps. I would first apply the manifests to a kind cluster, add automatic serving reload after promotion and bundle the Spark feature refresh into the retrain job, with a fresh gate split per cycle. Delayed-label performance monitoring and a shadow or canary stage between challenger and champion would then close the remaining gaps.
 
-# How to run it
+# How to reproduce
 
-
-After `pip install -e ".[dev]"`: `make up`, `make data`, `make features`, `make train-quick`, `make serve` start the stack, build the data and features, train the model and serve it. `make retrain-dry-run` runs only the drift gate, and `make retrain-auto` runs the full loop. For Kubernetes, `make k8s-build k8s-load-kind k8s-apply` targets kind (not exercised here). To regenerate this brief, run `docs/brief/run_experiments.py`, then `make_figures.py`, then render `brief.qmd` with Quarto.
+After `pip install -e ".[dev]"`, the targets `make up`, `make data`, `make features`, `make train-quick` and `make serve` start the stack, build the data and features, train the model and serve it. `make retrain-dry-run` runs only the drift gate, and `make retrain-auto` runs the full loop. For Kubernetes, `make k8s-build k8s-load-kind k8s-apply` targets kind (not exercised here). To regenerate this brief, run `docs/brief/run_experiments.py`, then `make_figures.py`, then render `brief.qmd` with Quarto.
 
 # References {.unnumbered}
 

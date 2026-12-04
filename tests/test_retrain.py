@@ -350,6 +350,7 @@ def test_rerun_after_promotion_does_not_retrain_again(tmp_path):
     b2 = FakeBackend(champion="2")
     second = run_cycle(ref, cur, RetrainConfig(), b2, store, drift_fn=severe, now=NOW)
     assert first.status == "promoted" and second.status == "duplicate"
+    assert second.champion_version == "2"  # reports the current champion, not the recorded one
     assert b2.calls == []
 
 
