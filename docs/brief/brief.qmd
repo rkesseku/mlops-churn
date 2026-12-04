@@ -51,7 +51,16 @@ format:
     #v(-0.55em) #line(length: 100%, stroke: 0.4pt + rgb("#999999"))
   ] },
   numbering: "1",
-  number-align: center,
+  footer: context {
+    set text(size: 8.5pt)
+    if counter(page).get().first() == 1 {
+      line(length: 28%, stroke: 0.4pt + rgb("#999999"))
+      v(-0.4em)
+      text(fill: rgb("#444444"))[Code, data and reproduction steps: #link("https://github.com/rkesseku/mlops-churn")[github.com/rkesseku/mlops-churn]]
+      v(-0.1em)
+    }
+    align(center, counter(page).display("1"))
+  },
 )
 #let keyresults(body) = block(width: 100%, inset: (x: 10pt, y: 8pt), stroke: (top: 0.6pt, bottom: 0.6pt), above: 1em, below: 1.2em)[
   #set text(size: 9.6pt)
@@ -68,8 +77,6 @@ format:
   #text(size: 11.5pt, style: "italic")[A drift-triggered retrain loop that promotes a new churn model only when it beats the live one on a shared holdout]
   #v(0.9em)
   #text(size: 11pt)[Reagan Kesseku, Ph.D.]
-  #linebreak()
-  #text(size: 9.5pt)[Independent portfolio project #h(0.4em)·#h(0.4em) #link("https://github.com/rkesseku/mlops-churn")[github.com/rkesseku/mlops-churn]]
   #v(0.2em)
 ]
 #v(0.6em)
@@ -194,7 +201,7 @@ The next steps follow from these gaps. I would first apply the manifests to a ki
 
 # How to reproduce
 
-After `pip install -e ".[dev]"`, the targets `make up`, `make data`, `make features`, `make train-quick` and `make serve` start the stack, build the data and features, train the model and serve it. `make retrain-dry-run` runs only the drift gate, and `make retrain-auto` runs the full loop. For Kubernetes, `make k8s-build k8s-load-kind k8s-apply` targets kind (not exercised here). To regenerate this brief, run `docs/brief/run_experiments.py`, then `make_figures.py`, then render `brief.qmd` with Quarto.
+After `pip install -e ".[dev]"`, the targets `make up`, `make data`, `make features`, `make train-quick` and `make serve` start the stack, build the data and features, train the model and serve it. `make retrain-dry-run` runs only the drift gate, and `make retrain-auto` runs the full loop. For Kubernetes, `make k8s-build k8s-load-kind k8s-apply` targets kind (not exercised here). To regenerate this brief, run `docs/brief/run_experiments.py`, then `Rscript docs/brief/make_figures.R`, then render `brief.qmd` with Quarto.
 
 # References {.unnumbered}
 
