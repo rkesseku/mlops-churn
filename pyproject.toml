@@ -74,6 +74,7 @@ include = ["churn_platform*"]
 [tool.ruff]
 line-length = 100
 target-version = "py310"
+extend-exclude = ["docs"]  # figure and experiment scripts for the brief, not package code
 
 [tool.ruff.lint]
 # Conservative ruleset — good defaults without being annoying.
