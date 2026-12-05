@@ -47,7 +47,7 @@ format:
 #set page(
   header: context { if counter(page).get().first() > 1 [
     #set text(size: 8.5pt, fill: rgb("#555555"))
-    #smallcaps[R. Kesseku] #h(1fr) #emph[MLOps Churn Platform]
+    #smallcaps[R. Kesseku] #h(1fr) #emph[When the Answers Arrive Three Years Late]
     #v(-0.55em) #line(length: 100%, stroke: 0.4pt + rgb("#999999"))
   ] },
   numbering: "1",
@@ -71,128 +71,44 @@ format:
 // Title block
 #align(center)[
   #set par(justify: false, first-line-indent: 0pt)
-  #v(0.2em)
-  #text(size: 16.5pt, weight: "bold")[MLOps Churn Platform]
-  #v(0.35em)
-  #text(size: 11.5pt, style: "italic")[Drift detection and champion/challenger retraining on real Lending Club loans, with outcomes that arrive years late]
-  #v(0.9em)
-  #text(size: 11pt)[Reagan Kesseku, Ph.D.]
-  #v(0.2em)
-]
-#v(0.6em)
-#pad(x: 0.45in)[
-  #set text(size: 9.6pt)
-  #set par(first-line-indent: 0pt, justify: true)
-  #align(center)[#text(weight: "bold", size: 9.6pt)[Abstract]]
-  #v(-0.2em)
-  A risk model is useful only while the people it scores resemble the people it was trained on. This project is an end-to-end MLOps platform (Spark features, Optuna-tuned XGBoost, an MLflow registry, FastAPI in Docker, Kubernetes and Prometheus) with a drift-triggered retrain loop and a promotion gate. I tested that loop by replaying 621,022 Lending Club loans issued from 2007 to 2015, one quarter at a time, under five policies: never retrain, every four quarters, on drift, on drift with a paired-bootstrap gate, and every quarter. Retraining pays when outcomes are treated as known at once, but a 36-month loan's outcome is known only when it ends. Replaying the same 12 quarters with only the outcomes a lender would really have, quarterly retraining still beat the frozen model by +0.019 AUC (95% CI +0.018 to +0.021). The delay itself cost 0.037 AUC (95% CI 0.035 to 0.038), more than retraining earned. Training on an early-default proxy known after 6 quarters won back +0.012 AUC (95% CI +0.011 to +0.014). The drift check fired almost every quarter, and the promotion gate, starved of recent labels, promoted 1 of 11 candidates and lost accuracy.
+  #v(0.1em)
+  #text(size: 16.5pt, weight: "bold")[When the Answers Arrive Three Years Late]
   #v(0.3em)
-  #emph[Keywords:] MLOps, concept drift, label delay, automated retraining, credit risk
+  #text(size: 11.5pt, style: "italic")[Retraining a credit-risk model on real Lending Club loans with the outcomes a lender would really have had]
+  #v(0.7em)
+  #text(size: 11pt)[Reagan Kesseku, Ph.D.]
 ]
-```
-
-```{=typst}
-#keyresults[
-- With realistic label delay, retraining every quarter beats the frozen model by +0.019 AUC [+0.018, +0.021] over 2013 to 2015.
-- The delay costs 0.037 AUC [0.035, 0.038], so results that assume instant labels overstate what retraining delivers.
-- An early-default proxy label recovers +0.012 AUC [+0.011, +0.014]. Refreshed yearly, it still beats final-outcome retraining every quarter.
-- PSI flags almost every quarter, and the promotion gate fails under delay (1 of 11 candidates promoted, 0.009 AUC below ungated retraining).
-]
-```
-
-```{=typst}
-#set figure(placement: auto)
+#v(0.4em)
 ```
 
 # The problem
 
-A churn or default model gives each customer a probability. Building it once is the easy part. The customer base changes after a pricing change, a new product or a shift in the economy, the inputs drift away from what the model learned, and its scores quietly get worse [@gama2014survey]. A production system has to decide when to replace the live model, and each answer has a price. Retraining too rarely leaves a stale model in place. Retraining too often costs validation and sign-off, and it can swap in a model that is no better.
+A default or churn model starts to age the day it ships. The customer base drifts, scores get worse, and the team has to decide when to retrain and on which labels [@gama2014survey]. For a 36-month loan the true outcome is known only when the loan ends, up to three years later. Most retraining studies ignore that delay, so they promise more than a deployed model can deliver, and a lender who plans on those numbers misses defaults it expected to catch.
 
-The platform answers that question with two gates. A drift check decides whether to train a challenger at all, and a promotion gate decides whether the challenger replaces the champion. Both need labels to judge a new model, and labels are slow. A churn label is known only after a renewal date, and a default label only when the loan ends. Studies of retraining often treat labels as known at once. Here I replay real loans in time order twice, first with that optimistic assumption and then with only the outcomes a lender would really have had.
+# What I built
 
-# Data
+An MLOps platform with Spark features, Optuna-tuned XGBoost, an MLflow registry, a FastAPI service on Docker and Kubernetes, and a drift-triggered retraining loop with a champion/challenger gate. I tested it by replaying 621,022 real Lending Club loans [@george2019lendingclub] quarter by quarter. The key comparison scores the same 12 quarters (2013 to 2015, 546,018 loans, 76,825 defaults) under three label settings: outcomes known at once, the final outcome after its real 12-quarter delay, and an early-default proxy (*charged off within 12 months of issue*) that is known after 6 quarters.
 
-The data are Lending Club's accepted-loan records, taken from the Kaggle copy of the full file [@george2019lendingclub]. I kept 36-month loans issued from 2007 to 2015 whose outcome is resolved, which gives 621,022 loans. Only 147 loans had no final status, all issued in 2015, and I dropped them. The label is default, meaning the loan was charged off or in default. The features are 27 fields known when the loan was issued, such as the interest rate, grade, income, debt-to-income ratio, FICO band, credit history and loan purpose, including three ratios built by a Spark job. Fields that describe the loan after issue (payments, recoveries, last FICO) are excluded, because they leak the outcome.
+```{=typst}
+#keyresults[
+- *Headline.* Flagging the riskiest 10% of loans, a model retrained each quarter on the early-default proxy caught 14,706 of the 76,825 defaults. Retraining on final outcomes caught 13,957 and a frozen model 12,953, so the proxy found 749 more defaults than waiting and 1,753 more than doing nothing.
+- *The delay is the bigger cost.* Waiting for real outcomes cost 0.037 AUC (95% CI 0.035–0.038), about twice what quarterly retraining earned (+0.019, CI 0.018–0.021). A replay that assumed instant labels would have promised 16,383 caught defaults.
+- *Known bar.* Published Lending Club models reach AUC 0.73 (logistic regression) to 0.75 (LightGBM) under random cross-validation within one year of loans (Ko et al., 2022). My time-forward replay reaches 0.680 with instant labels and 0.644 with the real delay. The gap is what a deployed model faces that a random split hides.
+- *The promotion gate failed under delay.* Its evidence came from three-year-old quarters with as few as 420 loans, and it promoted 1 of 11 challengers.
+]
+```
 
-The book changed a lot over these years. Quarterly volume grew from about 2,400 loans in 2010Q4 to 88,669 in 2015Q4. The default rate fell from about 14% in 2009 to 9% in early 2011 and climbed back to 15% by 2015. Lending Club also repriced its grades, opened a whole-loan program in 2012 that changed the `initial_list_status` field, and saw its purpose mix shift.
+# What the result means
 
-# Replay design
+Retraining still pays when outcomes arrive late, but much less than the usual instant-label studies suggest, and the label pipeline matters more than the retraining schedule. A proxy model refreshed only once a year still beat final-outcome retraining every quarter (+0.007 AUC, CI 0.006–0.009). For a lender, the practical step is to build an early outcome signal and retrain on it, rather than to retrain more often on stale labels. The drift check fired at 9 to 11 of 11 quarter ends in every setting, so on this data drift-triggered retraining behaved like quarterly retraining, and a gate that waits for mature labels is too slow to help.
 
-Time runs in issue quarters. Each scored quarter is scored by the model each policy has live at that moment. At the end of a quarter the platform's drift check compares that quarter's features with a sample of up to 50,000 rows of the live model's training data, using PSI and KS per feature. The check is severe when at least one feature has PSI above 0.25 or a KS statistic above 0.1 with p below 0.001. The policies then act:
+![Left: quarterly AUC of the frozen model (dashed) and of quarterly retraining (solid) in each label setting. Right: mean quarterly AUC for every retraining policy and setting with 95% paired intervals.](figures/delay.png){#fig-delay width=90%}
 
-- **Never** keeps the initial model.
-- **Every 4 quarters** retrains on a fixed schedule.
-- **Drift** retrains whenever the check is severe and deploys the result.
-- **Drift + gate** retrains on drift and promotes only if a 1,000-draw paired bootstrap [@efron1993] on a held-back 20% of the newest labelled quarter gives a lower bound of at least 0.002 for the AUC gain over the champion.
-- **Every quarter** retrains every time, as a reference.
-
-A retrain refits on the latest 8 labelled quarters, capped at 200,000 loans, leaving out the gate rows. Optuna [@akiba2019] tunes XGBoost [@chen2016xgboost] once with 30 TPE trials on the initial window, and every later model reuses those parameters, so the replay compares retraining policies rather than tuning luck. Fitting is deterministic, so policies that retrain at the same quarter share the same model. Every model is logged to MLflow [@zaharia2018] and registered under one name, with an alias per policy pointing to its final model. I score each quarter with AUC, average precision (AUPRC) and the share of defaults caught in the top 10% of predicted risk. Intervals are 95% bootstraps over loans within each quarter, with 1,000 draws. The same resampling weights are used for every policy, so differences between policies are paired.
-
-**Label delay.** With a delay of $D$ quarters, a decision at the end of quarter $t$ may only use outcomes of loans issued up to quarter $t - D$. The retrain window and the gate slice both move back by $D$ quarters, while scoring and the drift check, which need only features, stay current. A 36-month loan has matured 12 quarters after issue, so $D = 12$ is the realistic setting for the final outcome. I also built an early proxy label, *charged off after a last payment within 12 months of issue*. A charge-off follows the last payment by about five to six months, so this outcome is known for every loan about 6 quarters after issue. It flags 4.9% of loans, covers 35% of eventual defaults and never flags a loan that was repaid. The payment date is used only to build this label, never as a feature.
-
-# Results without label delay
-
-The first replay treats each quarter's outcomes as known at its end. The initial model is trained on the 8 quarters ending in 2010Q4 (14,437 loans, tuning validation AUC 0.706) and scores 20 quarters from 2011Q1 to 2015Q4 (@tbl-policy).
-
-| Policy | Mean AUC | Gain vs. never | Mean AUPRC | Top-10% defaults | Trained | Deployed |
-|:------------------|:---------------|:-----------------|:------|------:|---:|---:|
-| Never | 0.650 [0.647, 0.654] | | 0.205 | 15,103 | 0 | 0 |
-| Every 4 quarters | 0.670 [0.667, 0.674] | +0.020 [0.018, 0.021] | 0.222 | 17,521 | 4 | 4 |
-| Drift | 0.675 [0.672, 0.679] | +0.025 [0.023, 0.026] | 0.227 | 17,857 | 17 | 17 |
-| Drift + gate | 0.670 [0.666, 0.673] | +0.019 [0.018, 0.021] | 0.222 | 17,586 | 17 | 5 |
-| Every quarter | 0.675 [0.672, 0.679] | +0.025 [0.023, 0.027] | 0.227 | 17,867 | 19 | 19 |
-
-: Retraining policies over 20 out-of-time quarters (603,589 loans, 84,227 defaults) with outcomes treated as known at once. AUC and AUPRC are means of the quarterly values, with 95% paired bootstrap intervals over loans. Top-10% defaults counts defaults among the riskiest decile of each quarter, summed over quarters. {#tbl-policy tbl-colwidths="[18,20,20,10,12,9,11]"}
-
-The frozen 2010 model held up for about a year and then sank to AUC 0.62 to 0.65 for most of 2012 to 2014 (@fig-auc). Every retraining policy beat it, and by 2015 retrained models reached AUC 0.70 while the frozen one sat at 0.66. In the riskiest decile, quarterly retraining caught 2,764 more defaults over the 20 quarters than the frozen model. Quarterly retraining beat the yearly schedule by 0.0054 AUC (95% CI 0.0043 to 0.0066) for 15 extra fits, about 501 seconds of extra training on a laptop with 4 threads. Compute is cheap at this scale, so the real cost of a retrain is the review behind each deployment.
-
-![Left, quarterly AUC for each policy without label delay. Dots mark quarters where a policy deployed a new model. The drift line sits on top of the every-quarter line because the two policies retrained in nearly the same quarters. Right, the default rate per quarter.](figures/replay_auc.png){#fig-auc width=96%}
-
-**The drift check cannot tell quarters apart.** PSI against the live model's training data was above 0.25 on 17 of 19 quarter ends, and against the original 2010 data it was severe on all 19 (@fig-drift). The drift is real. Interest rates moved with every repricing, `initial_list_status` reached PSI above 8 once whole loans became common, and the purpose and FICO mix shifted. But in a fast-growing lending book almost every quarter looks different from the two years before it, and drift-triggered retraining ended within 0.0002 AUC of retraining every quarter.
-
-![PSI of each quarter against the initial model's 2009 to 2010 training data for the twelve features that drifted most. Values above 0.25 count as severe.](figures/drift_psi.png){#fig-drift width=92%}
-
-**The promotion gate is too strict.** It promoted 5 of 17 drift-triggered candidates. In 2011 the gate slices held only 477 to 766 loans, so point gains of 0.015 to 0.025 AUC failed to clear zero. Later, two candidates had positive lower bounds of +0.0002 and +0.0014 that still missed the 0.002 margin. The gated policy ended level with the yearly schedule (difference −0.0003, 95% CI −0.0007 to +0.0002) and 0.0055 AUC below ungated drift retraining (95% CI 0.0043 to 0.0067).
-
-# Results with label delay
-
-To test the delay, all three settings start at the end of 2012Q4 and score the same 12 quarters, 2013Q1 to 2015Q4 (546,018 loans, 76,825 defaults). With the 12-quarter delay the initial model can only learn from loans issued in 2008 and 2009 (6,079 training loans, tuning validation AUC 0.658). With the proxy label it learns from loans issued up to 2011Q2, and in the optimistic control from loans up to 2012Q4. All three use the parameters tuned on the 2008 to 2009 window, the only data every setting could see, so the comparison isolates the labels. To compare settings with paired intervals, `make replay-compare` reloads every live model from the MLflow registry, confirms it reproduces the recorded AUC exactly, and runs one bootstrap over all 15 setting and policy pairs.
-
-| Labels available for training | Never | Every 4 quarters | Drift | Drift + gate | Every quarter |
-|:-----------------------------------|------:|------:|------:|------:|------:|
-| Outcomes known at once (optimistic) | 0.665 | 0.677 | 0.680 | 0.678 | 0.680 |
-| Early-default proxy, 6-quarter delay | 0.638 | 0.651 | 0.656 | 0.653 | 0.656 |
-| Final outcome, 12-quarter delay | 0.624 | 0.637 | 0.644 | 0.634 | 0.644 |
-
-: Mean quarterly AUC over 2013Q1 to 2015Q4 by label setting and policy. Every 95% paired bootstrap interval is within ±0.0025 of its estimate. {#tbl-delay tbl-colwidths="[38,12,13,12,13,12]"}
-
-@tbl-delay and @fig-delay give four findings.
-
-- **Retraining still pays under the real delay.** Retraining every quarter beat the frozen model by +0.019 AUC (95% CI +0.018 to +0.021) and caught 13,957 defaults in the riskiest decile against 12,953. The frozen model is old here, because it learned only from 2008 and 2009.
-- **The delay costs more than retraining earns.** Quarterly retraining lost 0.037 AUC (95% CI 0.035 to 0.038) when it had to wait for final outcomes, about twice its gain over the frozen model. In 2015Q4 it scored 0.670 against 0.699 in the optimistic setting.
-- **Fresher labels beat more frequent retraining.** The proxy label added +0.012 AUC (95% CI +0.011 to +0.014) to quarterly retraining, a third of the delay cost. A proxy model refreshed once a year beat final-outcome retraining every quarter by +0.007 (95% CI +0.006 to +0.009).
-- **The gate fails hardest under delay.** Its evidence came from quarters issued three years before, with only 420 to 2,643 gate loans. It promoted 1 of 11 candidates and ended 0.009 AUC below ungated retraining (95% CI 0.008 to 0.010) and 0.0024 below the yearly schedule (95% CI 0.0016 to 0.0032). The drift check fired on every quarter end under both delays.
-
-![Left, quarterly AUC of the frozen model (dashed) and of quarterly retraining (solid) in each label setting. Right, mean quarterly AUC for every policy and setting with 95% paired intervals.](figures/delay.png){#fig-delay width=100%}
-
-# What this means in practice
-
-Four lessons carry over to churn and other risk scores whose outcomes arrive late. First, a model that is never refreshed loses real accuracy within a year or two when the population shifts, so some retraining schedule is needed, even with old labels. Second, the age of the labels matters more than how often the model is refit. A team that waits for perfect outcomes should first look for an early outcome it can trust, such as early delinquency for loans or a missed first renewal for subscriptions. Third, a PSI threshold is a poor trigger for a growing business, because almost everything drifts. A trigger tied to measured performance on whatever labels exist would carry more information. Fourth, a promotion gate needs recent, large holdouts. Under delay it judges candidates on small, old quarters, so it should be sized to its holdout or relaxed to a non-inferiority check.
-
-The replay runs on the same platform that serves the model. The Spark feature job, the drift check, the bootstrap decision function and the MLflow registry are the production modules. Tests cover the replay engine, the label delay, the proxy label, the cross-replay comparison and the Spark features on a small synthetic stand-in with the same schema, so CI stays offline.
+The comparison with published AUCs is not like for like. Those studies [@ko2022p2p] split loans at random within one period and score loans from the same market conditions they trained on. My replay always scores future quarters, across years in which Lending Club repriced its grades and the default rate climbed from 9% to 15%, so a lower AUC is expected and is the honest figure for a deployed model.
 
 # Limitations
 
-- **Proxy timing.** The 6-quarter delay for the proxy assumes a charge-off within about six months of the last payment. I did not verify that loan by loan, and a few final outcomes near maturity may also resolve a little after 12 quarters.
-- **Tuned once.** Hyperparameters came from a small early window and were never re-tuned. Re-tuning on larger windows might lift all retrained policies.
-- **One gate setting.** The gate used a 20% slice of one quarter and a 0.002 margin. I did not sweep slice sizes or margins.
-- **Bootstrap scope.** The intervals resample loans within quarters. They do not cover the variance of retraining or the choice of window.
-- **Accepted loans only.** Lending Club records only funded loans, so the models describe accepted borrowers, not all applicants.
-- **Serving.** Kubernetes manifests are validated in CI but not deployed to a live cluster, and serving loads a promoted model only at restart.
-
-# How to reproduce
-
-Install with `pip install -e ".[dev]" pyspark`. Then `make lc-download` fetches the Kaggle file (it needs your own Kaggle sign-in, or you can save the file into `data/raw/` by hand), `make lc-prepare` builds the loan table, `make lc-early-labels` builds the proxy label and `make lc-features` runs the Spark job. `make replay` runs the 20-quarter replay (about 21 minutes on a laptop with 4 threads), `make replay-delay` runs the three label settings (about 30 minutes) and `make replay-compare` writes the paired comparison. Results land in `docs/results/`. `Rscript docs/brief/make_figures.R` redraws the figures, and Quarto renders this brief. `make replay-smoke` runs the pipeline on synthetic loans in under a minute.
+The data are one lender's 36-month loans from 2007 to 2015, and the label is default, not churn, although the retraining question is the same. The proxy covers only 35% of eventual defaults. Every model reuses one set of tuned parameters, so the replay compares retraining policies, not tuning. Outcomes exist only for approved loans, so the results say nothing about applicants the lender declined. Methods, all tables and the 20-quarter replay without delay are in the [technical report](https://github.com/rkesseku/mlops-churn/blob/main/docs/brief/technical_report.pdf).
 
 # References {.unnumbered}
 

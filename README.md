@@ -2,6 +2,20 @@
 
 [![CI](https://github.com/rkesseku/mlops-churn/actions/workflows/ci.yml/badge.svg)](https://github.com/rkesseku/mlops-churn/actions/workflows/ci.yml)
 
+**The problem.** A default or churn model starts to age the day it ships, and the team has to decide when to retrain it and on which labels. For a 36-month loan the true outcome is known only when the loan ends, up to three years later. Most retraining studies ignore that delay, so they promise more than a deployed model can deliver.
+
+**Headline.** Replaying 546,018 real Lending Club loans over 12 quarters with only the outcomes a lender would really have had, and flagging the riskiest 10% of loans each quarter, a model retrained on an early-default proxy label caught **14,706 of 76,825 defaults**. Retraining on final outcomes caught 13,957 and a frozen model 12,953, so the proxy found **749 more defaults than waiting for final outcomes and 1,753 more than never retraining**. Waiting for real outcomes cost 0.037 AUC, about twice what quarterly retraining earned (+0.019).
+
+**Known bar.** Published Lending Club default models reach AUC 0.728 (logistic regression) to 0.749 (LightGBM) under random 10-fold cross-validation on loans from 2018Q3 to 2019Q2 (Ko et al., 2022, *Entropy* 24(6), 801). This replay reaches 0.680 with instant labels and 0.644 with the real delay. The comparison is not like for like: a random split scores loans from the same market it trained on, while the replay always scores future quarters across years in which grades were repriced and the default rate rose from 9% to 15%. The gap is the honest cost of deployment, not a weaker model.
+
+![Label delay](docs/brief/figures/delay.png)
+
+**Read more.** A two-page summary is in [`docs/brief/brief.pdf`](docs/brief/brief.pdf). Methods, every table and the 20-quarter replay without delay are in the [technical report](docs/brief/technical_report.pdf).
+
+## Technical details
+
+### Overview
+
 An end-to-end MLOps system (Spark features, Optuna-tuned XGBoost, MLflow
 registry, FastAPI in Docker, Kubernetes, Prometheus/Grafana) whose drift
 detection and champion/challenger retraining are tested on **real temporal
@@ -10,7 +24,7 @@ quarter. The label is loan default. The platform was built for subscription
 churn, and the retraining question is the same for any risk score that ages:
 when should the live model be replaced, and with which labels?
 
-## Result: retraining when outcomes arrive late
+### Result: retraining when outcomes arrive late
 
 A 36-month loan's outcome is only known when the loan ends, up to three years
 after it is issued. Most retraining studies ignore that delay. This replay
@@ -54,9 +68,7 @@ registry (`make replay-compare`).
 - **The PSI drift check fires almost every quarter** (9 to 11 of 11 in every
   setting), so drift-triggered retraining behaves like quarterly retraining.
 
-![Label delay](docs/brief/figures/delay.png)
-
-## Result: the 20-quarter replay without delay
+### Result: the 20-quarter replay without delay
 
 The first replay starts earlier and treats outcomes as known at the end of
 each quarter. The initial model is trained on 2009 and 2010 loans and then
@@ -87,8 +99,8 @@ on the latest 8 quarters.
   each deployment.
 
 Every number above comes from the JSON files in
-[`docs/results/`](docs/results/). The paper-style brief is
-[`docs/brief/brief.pdf`](docs/brief/brief.pdf).
+[`docs/results/`](docs/results/). The full write-up is the
+[technical report](docs/brief/technical_report.pdf).
 
 Reproduce (the Kaggle download needs your own sign-in):
 
@@ -111,7 +123,7 @@ is used only to build the proxy label, never as a feature. The synthetic
 customer generator (`generate/`) remains as the offline fallback for tests,
 CI and the docker-compose demo.
 
-## Why this exists
+### Why this exists
 
 Most ML projects stop at a notebook with a confusion matrix. Production ML
 systems have to answer harder questions: How do we retrain when the data
@@ -120,7 +132,7 @@ roll back safely? How do we detect silent degradation before customers do?
 The replays above answer the first question with data, and the rest of the
 stack answers the others.
 
-## Architecture
+### Architecture
 
 ```
  Lending Club  --> Spark features --> Optuna + XGBoost --> MLflow registry
@@ -152,7 +164,7 @@ stack answers the others.
 | Replay | `src/churn_platform/replay/` | Time-forward replay of retraining policies, label delay, paired bootstrap CIs across replays |
 | Kubernetes | `k8s/` | Kustomize base + local overlay (see below) |
 
-## Quick start (docker compose)
+### Quick start (docker compose)
 
 Prerequisites: Docker, Python 3.10+, `make`.
 
@@ -171,7 +183,7 @@ docker compose up -d prometheus grafana   # Prometheus :9090, Grafana :3000
 Drift demo: `make demo-drift` generates a drifted dataset and scores it through
 the serving API.
 
-### Make targets
+#### Make targets
 
 Run `make help` for the full list. The main ones:
 
@@ -188,7 +200,7 @@ Run `make help` for the full list. The main ones:
 | `test`, `test-fast`, `lint` | pytest (all / skipping Spark), ruff |
 | `k8s-build`, `k8s-load-kind`, `k8s-apply`, `k8s-delete`, `k8s-render`, `k8s-retrain-now` | Kubernetes workflow |
 
-## Automated drift-triggered retraining
+### Automated drift-triggered retraining
 
 `python -m churn_platform.retrain` (or `make retrain-auto`) runs one cycle:
 
@@ -239,7 +251,7 @@ reload. Feature generation for a new data window is Spark-based and is not
 bundled into the CronJob, so supply it through `--features-cmd` or an upstream job
 that writes `RETRAIN_FEATURES_DIR`.
 
-## Kubernetes
+### Kubernetes
 
 Manifests live in `k8s/` (kustomize):
 
@@ -273,7 +285,7 @@ Prometheus must discover pods through the `prometheus.io/*` annotations
 `k8s/`. The CronJob expects the reference/current raw parquet and the feature
 parquet on the `churn-data` PVC.
 
-## Testing and CI
+### Testing and CI
 
 All tests run offline. The loan code is tested on a small synthetic stand-in with
 the same schema (`make_synthetic_loans`), and `make replay-smoke` runs the whole
@@ -293,7 +305,7 @@ GitHub Actions (`.github/workflows/ci.yml`): ruff + unit tests on Python 3.10
 and 3.11, a separate Spark test job, and manifest validation with
 `kubectl kustomize | kubeconform`.
 
-## Status
+### Status
 
 Built incrementally. Each milestone has tests and/or a runnable demo.
 
