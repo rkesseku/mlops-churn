@@ -247,11 +247,11 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def _json_default(o: Any) -> Any:
-    if isinstance(o, (np.integer,)):
+    if isinstance(o, np.integer):
         return int(o)
-    if isinstance(o, (np.floating,)):
+    if isinstance(o, np.floating):
         return float(o)
-    if isinstance(o, (np.bool_,)):
+    if isinstance(o, np.bool_):
         return bool(o)
     if isinstance(o, np.ndarray):
         return o.tolist()
