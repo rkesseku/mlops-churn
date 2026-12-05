@@ -17,9 +17,17 @@ history.
 quarter-by-quarter shift. It exists for unit tests and the offline CI smoke run
 of the replay; it is never used for reported results.
 
+`early_default_labels` adds an early proxy label for the label-delay replay:
+`default_12m` = 1 when the loan was charged off and its last payment came
+within 12 months of issue. Charge-off follows about four to five months after
+the last payment, so this outcome is known about 17 months after issue, or
+`EARLY_LABEL_DELAY` = 6 quarters, against 12 quarters for the final outcome.
+It uses the payment date only to build a label, never as a feature.
+
 Usage:
     python -m churn_platform.data.lending_club download
     python -m churn_platform.data.lending_club prepare
+    python -m churn_platform.data.lending_club early-labels
 """
 
 from __future__ import annotations
@@ -47,6 +55,10 @@ LABEL = "defaulted"
 ID_COL = "id"
 TIME_COL = "issue_d"
 PERIOD_COL = "period"
+EARLY_LABEL = "default_12m"
+EARLY_LABEL_MONTHS = 12
+EARLY_LABEL_DELAY = 6  # quarters until default_12m is known for every loan
+EARLY_LABELS_FILE = "lending_club_early_labels.parquet"
 
 # Application-time columns. Everything about payments after issue is excluded.
 RAW_COLUMNS = [
@@ -165,6 +177,29 @@ def prepare(raw: pd.DataFrame, first_year: int = 2007, last_year: int = 2015
     return df.sort_values([TIME_COL, ID_COL]).reset_index(drop=True), counts
 
 
+def early_default_labels(raw: pd.DataFrame, months: int = EARLY_LABEL_MONTHS) -> pd.DataFrame:
+    """`id` and `default_12m` for 36-month loans.
+
+    `raw` needs `id`, `issue_d`, `last_pymnt_d` (both "Mon-YYYY") and
+    `loan_status`. A defaulted loan with no recorded payment counts as an early
+    default.
+    """
+    issue = pd.to_datetime(raw["issue_d"], format="%b-%Y", errors="coerce")
+    last = pd.to_datetime(raw["last_pymnt_d"], format="%b-%Y", errors="coerce")
+    gap = (last.dt.year - issue.dt.year) * 12 + (last.dt.month - issue.dt.month)
+    defaulted = raw["loan_status"].isin(DEFAULT_STATUSES)
+    early = defaulted & (last.isna() | (gap <= months))
+    return pd.DataFrame({ID_COL: raw[ID_COL].astype(str), EARLY_LABEL: early.astype(int)})
+
+
+def load_early_label_columns(path: Path, chunksize: int = 250_000) -> pd.DataFrame:
+    cols = [ID_COL, "issue_d", "last_pymnt_d", "loan_status", "term"]
+    parts = []
+    for chunk in pd.read_csv(path, usecols=cols, chunksize=chunksize, low_memory=False):
+        parts.append(chunk[chunk["term"].astype(str).str.strip() == "36 months"])
+    return pd.concat(parts, ignore_index=True)
+
+
 # ----- synthetic stand-in (tests and offline CI only) --------------------------
 
 
@@ -239,7 +274,7 @@ def _cli() -> int:
     logging.basicConfig(level=logging.INFO, stream=sys.stdout,
                         format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     ap = argparse.ArgumentParser(description="Lending Club data: download / prepare.")
-    ap.add_argument("command", choices=["download", "prepare"])
+    ap.add_argument("command", choices=["download", "prepare", "early-labels"])
     ap.add_argument("--raw-dir", type=Path, default=settings.raw_data_dir)
     args = ap.parse_args()
     if args.command == "download":
@@ -247,6 +282,13 @@ def _cli() -> int:
         return 0
     src = _find_raw(args.raw_dir) or download(args.raw_dir)
     log.info("Reading %s", src)
+    if args.command == "early-labels":
+        lab = early_default_labels(load_early_label_columns(src))
+        out = Path(args.raw_dir) / EARLY_LABELS_FILE
+        lab.to_parquet(out, index=False)
+        log.info("Wrote %d early labels (%.1f%% early defaults) to %s",
+                 len(lab), 100 * lab[EARLY_LABEL].mean(), out)
+        return 0
     df, counts = prepare(load_raw(src))
     out = prepared_path(args.raw_dir)
     df.to_parquet(out, index=False)

@@ -126,9 +126,32 @@ lc-features:  ## Spark loan features -> data/features/loans.parquet (local Spark
 replay:  ## Replay never / schedule / drift / drift+gate / always policies quarter by quarter
 	$(PYTHON) -m churn_platform.replay --features $(LC_FEATURES) $(REPLAY_ARGS)
 
+.PHONY: lc-early-labels
+lc-early-labels:  ## Early-default proxy label (charged off, last payment within 12 months)
+	$(PYTHON) -m churn_platform.data.lending_club early-labels
+
+DELAY_ARGS ?= --features $(LC_FEATURES) --initial-end 2012Q4 --n-boot 1000 --n-jobs 4
+
+.PHONY: replay-delay
+replay-delay:  ## Label-delay replays: 12-quarter delay, no-delay control, 6-quarter proxy label
+	$(PYTHON) -m churn_platform.replay $(DELAY_ARGS) --label-delay 12 --out-name replay_delay12.json
+	$(PYTHON) -m churn_platform.replay $(DELAY_ARGS) --label-delay 0 \
+		--params-from docs/results/replay_delay12.json --out-name replay_nodelay_2012.json
+	$(PYTHON) -m churn_platform.replay $(DELAY_ARGS) --label-delay 6 \
+		--labels data/raw/lending_club_early_labels.parquet --train-label default_12m \
+		--params-from docs/results/replay_delay12.json --out-name replay_proxy6.json
+
+.PHONY: replay-compare
+replay-compare:  ## Paired intervals across the label-delay replays (reloads models from MLflow)
+	$(PYTHON) -m churn_platform.replay.compare --features $(LC_FEATURES) \
+		--run nodelay=docs/results/replay_nodelay_2012.json \
+		--run delay12=docs/results/replay_delay12.json \
+		--run proxy6=docs/results/replay_proxy6.json
+
 .PHONY: replay-smoke
 replay-smoke:  ## Offline replay on synthetic loans (no download, not for results)
-	$(PYTHON) -m churn_platform.replay --synthetic --n-trials 2 --n-boot 50 --window 3 		--no-mlflow --out data/replay_smoke
+	$(PYTHON) -m churn_platform.replay --synthetic --n-trials 2 --n-boot 50 --window 3 \
+		--no-mlflow --out data/replay_smoke
 
 # ---------- Serving ----------
 

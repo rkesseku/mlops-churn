@@ -45,7 +45,7 @@ note <- function(p, x, y, label, hjust = 0.5, colour = BRIEF_MUTE, size = 2.55)
 # ---- architecture ----------------------------------------------------------
 # blue (main) boxes: training and serving path; orange (accent) boxes: drift-triggered retrain loop
 nodes <- rbind(
-  bx(0.1, 5.3, 2.1, 1.2, "Synthetic data\ngenerate/"),
+  bx(0.1, 5.3, 2.1, 1.2, "Lending Club loans\n(synthetic fallback)"),
   bx(2.5, 5.3, 2.1, 1.2, "Spark features\nfeatures/"),
   bx(4.9, 5.3, 2.1, 1.2, "Optuna + XGBoost\ntrain/"),
   bx(7.3, 5.3, 2.0, 1.2, "MLflow registry\naliases: staging,\nproduction"),
@@ -141,25 +141,58 @@ g <- ggplot(dd, aes(t, feature, fill = band)) +
   theme(axis.line.x = element_blank(), legend.title = element_text(size = rel(0.85), colour = BRIEF_MUTE))
 save_brief(g, file.path(fig, "drift_psi.png"), width = 6.3, height = 2.85)
 
-# ---- policy comparison: gain vs. never and number of retrains ------------------
-ov <- R$summary$overall; dc <- R$decisions
-pc <- do.call(rbind, lapply(pols, function(pol) data.frame(
-  policy = pol, gain = ov[[pol]]$diff_auc_vs_never, lo = ov[[pol]]$diff_auc_vs_never_ci[[1]],
-  hi = ov[[pol]]$diff_auc_vs_never_ci[[2]], trained = dc[[pol]]$retrains_trained,
-  deployed = dc[[pol]]$deployments)))
-pc$policy <- factor(pc$policy, levels = names(POL_LAB))
-pc$label <- sprintf("%s
-%d trained, %d deployed", POL_LAB[as.character(pc$policy)], pc$trained, pc$deployed)
-g <- ggplot(pc, aes(gain, reorder(label, -as.integer(policy)), colour = policy)) +
-  geom_vline(xintercept = 0, colour = "#9a9a9a", linewidth = 0.35) +
-  geom_errorbar(aes(xmin = lo, xmax = hi), width = 0.25, linewidth = 0.5, orientation = "y") +
-  geom_point(size = 1.9) +
-  scale_colour_manual(values = POL_COL, guide = "none") +
-  scale_x_continuous(labels = label_number(accuracy = 0.005)) +
-  labs(x = "Mean quarterly AUC minus never-retrain (95% bootstrap CI over loans)", y = NULL) +
-  theme_brief(base_size = 8.6, grid = "x") +
-  theme(axis.line.x = element_blank(), axis.text.y = element_text(size = rel(0.9), lineheight = 0.95))
-save_brief(g, file.path(fig, "policy_cost.png"), width = 6.3, height = 2.5)
+# ---- label delay: same quarters, three label settings ------------------------
+res_dir <- dirname(res_path)
+cmp_path <- file.path(res_dir, "delay_comparison.json")
+if (file.exists(cmp_path)) {
+  SET_LAB <- c(nodelay = "Outcomes known at once", proxy6 = "Early-default proxy, 6-quarter delay",
+               delay12 = "Final outcome, 12-quarter delay")
+  SET_COL <- c(nodelay = BRIEF_PAL[["slate"]], proxy6 = TEAL, delay12 = BRICK)
+  RUN_FILE <- c(nodelay = "replay_nodelay_2012.json", proxy6 = "replay_proxy6.json",
+                delay12 = "replay_delay12.json")
+  qq <- do.call(rbind, lapply(names(RUN_FILE), function(st) {
+    rr <- fromJSON(file.path(res_dir, RUN_FILE[[st]]), simplifyVector = FALSE)
+    do.call(rbind, lapply(c("never", "always"), function(pol) do.call(rbind, lapply(
+      rr$summary$per_period[[pol]], function(r) data.frame(setting = st, policy = pol,
+                                                           period = r$period, auc = r$auc)))))
+  }))
+  dper <- unique(qq$period)
+  qq$t <- match(qq$period, dper)
+  qq$setting <- factor(qq$setting, levels = names(SET_LAB))
+  qq$policy <- factor(qq$policy, levels = c("always", "never"),
+                      labels = c("Retrain every quarter", "Never retrain"))
+  dbrk <- which(grepl("Q1$", dper))
+  g1 <- ggplot(qq, aes(t, auc, colour = setting, linetype = policy)) +
+    geom_line(linewidth = 0.55) +
+    scale_colour_manual(values = SET_COL, labels = SET_LAB, guide = "none") +
+    scale_linetype_manual(values = c("solid", "22"), name = NULL) +
+    scale_x_continuous(breaks = dbrk, labels = sub("Q1$", "", dper[dbrk]),
+                       expand = expansion(add = 0.4)) +
+    scale_y_continuous(breaks = seq(0.60, 0.72, 0.02), labels = label_number(accuracy = 0.01)) +
+    labs(x = "Issue quarter of the scored loans", y = "AUC on the quarter") +
+    theme_brief(base_size = 8.6) +
+    theme(legend.key.width = unit(1.2, "lines"))
+  CM <- fromJSON(cmp_path, simplifyVector = FALSE)
+  cm <- do.call(rbind, lapply(names(CM$overall), function(k) {
+    parts <- strsplit(k, ":")[[1]]
+    data.frame(setting = parts[1], policy = parts[2], auc = CM$overall[[k]]$mean_auc,
+               lo = CM$overall[[k]]$mean_auc_ci[[1]], hi = CM$overall[[k]]$mean_auc_ci[[2]])
+  }))
+  cm$setting <- factor(cm$setting, levels = names(SET_LAB))
+  cm$policy <- factor(cm$policy, levels = rev(names(POL_LAB)), labels = rev(POL_LAB))
+  g2 <- ggplot(cm, aes(auc, policy, colour = setting)) +
+    geom_errorbar(aes(xmin = lo, xmax = hi), width = 0.3, linewidth = 0.45, orientation = "y",
+                  position = position_dodge(width = 0.6)) +
+    geom_point(size = 1.5, position = position_dodge(width = 0.6)) +
+    scale_colour_manual(values = SET_COL, labels = SET_LAB, name = NULL,
+                        guide = guide_legend(reverse = TRUE, ncol = 1)) +
+    scale_x_continuous(labels = label_number(accuracy = 0.01)) +
+    labs(x = "Mean quarterly AUC (95% paired CI)", y = NULL) +
+    theme_brief(base_size = 8.6, grid = "x") +
+    theme(axis.line.x = element_blank(), legend.position = "top",
+          legend.justification = "left", legend.margin = margin(0, 0, 0, -60))
+  save_row(list(g1, g2), c(1, 1.1), file.path(fig, "delay.png"), width = 6.5, height = 3.0)
+}
 
 # ---- retrain decision flow -------------------------------------------------
 fnodes <- rbind(

@@ -15,6 +15,8 @@ import pytest
 
 from churn_platform.data.lending_club import (
     DEFAULT_STATUSES,
+    EARLY_LABEL,
+    early_default_labels,
     make_synthetic_loans,
     prepare,
 )
@@ -60,6 +62,20 @@ def test_synthetic_loans_have_prepared_schema_and_shift():
     assert df[PERIOD_COL].nunique() == 8
     rate = df.groupby(PERIOD_COL)[LABEL].mean()
     assert rate.iloc[-2:].mean() > rate.iloc[:2].mean()   # planted upward shift
+
+
+def test_early_default_label_uses_last_payment_within_12_months():
+    raw = pd.DataFrame({
+        "id": [1, 2, 3, 4, 5],
+        "issue_d": ["Jan-2010"] * 5,
+        "last_pymnt_d": ["Dec-2010", "Feb-2011", None, "Jan-2011", "Mar-2010"],
+        "loan_status": ["Charged Off", "Charged Off", "Charged Off", "Fully Paid",
+                        "Does not meet the credit policy. Status:Charged Off"],
+    })
+    out = early_default_labels(raw)
+    # 11 months: early; 13 months: late; never paid: early; paid off: 0; 2 months: early
+    assert list(out[EARLY_LABEL]) == [1, 0, 1, 0, 1]
+    assert list(out["id"]) == ["1", "2", "3", "4", "5"]
 
 
 # ----- pandas features -------------------------------------------------------------
@@ -206,6 +222,77 @@ def test_initial_end_must_exist():
         run_replay(df, period_col=PERIOD_COL, label_col=LABEL, feature_cols=FEATURE_COLS,
                    categorical_cols=CATEGORICAL_COLS, initial_end="1999Q1",
                    trainer=lambda X, y: _Logit(X, y))
+
+
+@pytest.fixture(scope="module")
+def delayed_result():
+    df = transform_pandas(make_synthetic_loans(n_per_quarter=300, quarters=12, seed=4))
+    df["proxy"] = df[LABEL]  # identical values, so only the column choice is tested
+    policies = (Policy("never", "never"), Policy("schedule_2q", "schedule", every=2),
+                Policy("drift_gate", "drift_gate"), Policy("always", "always"))
+    cfg = ReplayConfig(window_periods=3, n_gate_bootstrap=100, promotion_margin=0.0,
+                       label_delay=2)
+    seen: list[set[str]] = []
+
+    def trainer(X, y):
+        seen.append(set(df.loc[X.index, PERIOD_COL]))
+        return _Logit(X, y)
+
+    res = run_replay(df, period_col=PERIOD_COL, label_col=LABEL, feature_cols=FEATURE_COLS,
+                     categorical_cols=CATEGORICAL_COLS, initial_end="2013Q2",
+                     trainer=trainer, policies=policies, cfg=cfg, train_label_col="proxy")
+    return res, seen
+
+
+def test_label_delay_shifts_training_window_and_gate(delayed_result):
+    res, seen = delayed_result
+    periods = sorted(set().union(*seen) | set(res.periods) | {"2012Q1"})
+    # The initial model only sees outcomes up to initial_end - 2 = 2012Q4.
+    assert res.live["never"][0] == "w2012Q4"
+    assert max(seen[0]) == "2012Q4"
+    # Quarterly retraining always lags the decision period by the delay.
+    for k, mid in enumerate(res.live["always"][1:], start=1):
+        decided = res.periods[k - 1]
+        assert mid == f"w{periods[periods.index(decided) - 2]}"
+    # Gate rows come from the newest labelled period, never the one just scored.
+    gate = [e for e in res.events if e.get("gate_period")]
+    assert gate
+    for e in gate:
+        assert e["gate_period"] == periods[periods.index(e["period"]) - 2]
+        assert e["candidate"] == f"w{e['gate_period']}"
+    assert res.config["label_delay"] == 2 and res.config["train_label_col"] == "proxy"
+
+
+def test_label_delay_must_leave_a_labelled_window():
+    df = transform_pandas(make_synthetic_loans(n_per_quarter=50, quarters=4))
+    with pytest.raises(ValueError, match="label_delay"):
+        run_replay(df, period_col=PERIOD_COL, label_col=LABEL, feature_cols=FEATURE_COLS,
+                   categorical_cols=CATEGORICAL_COLS, initial_end="2012Q2",
+                   trainer=lambda X, y: _Logit(X, y), cfg=ReplayConfig(label_delay=2))
+
+
+def test_compare_pairs_policies_across_replays(replay_result, delayed_result):
+    from churn_platform.replay.compare import compare
+
+    df = transform_pandas(make_synthetic_loans(n_per_quarter=400, quarters=10, seed=3))
+    res, _ = replay_result
+    # Two "runs" over the same quarters: the replay itself and a copy under another name.
+    s = summarize(res, n_boot=20, seed=0)
+    run = {"summary": {"per_period": s["per_period"]},
+           "registry": {"versions": {m: m for m in res.models}}}
+    out = compare(df, {"a": run, "b": run}, lambda v: res.models[v].model, n_boot=50)
+    assert out["max_auc_mismatch"] < 1e-12
+    assert out["periods"] == res.periods
+    assert out["overall"]["a:always"]["mean_auc"] == pytest.approx(
+        s["overall"]["always"]["mean_auc"])
+    same = out["pairwise"]["a:always-b:always"]
+    assert same["auc"] == 0 and same["auc_ci"] == [0.0, 0.0]   # identical models pair exactly
+    # Replays that score different quarters cannot be paired.
+    dres, _ = delayed_result
+    ds = summarize(dres, n_boot=20, seed=0)
+    other = {"summary": {"per_period": ds["per_period"]}, "registry": {"versions": {}}}
+    with pytest.raises(ValueError, match="different periods"):
+        compare(df, {"a": run, "c": other}, lambda v: None)
 
 
 # ----- CLI end to end (XGBoost + Optuna, no MLflow) ------------------------------

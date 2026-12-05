@@ -55,22 +55,28 @@ def _xgb(params: dict[str, Any], n_jobs: int, seed: int, **extra: Any):
 
 
 def tune(df: pd.DataFrame, initial_end: str, window: int, val_periods: int,
-         n_trials: int, n_jobs: int, seed: int, use_mlflow: bool) -> dict[str, Any]:
-    """Optuna TPE search on the initial window with a temporal validation split."""
+         n_trials: int, n_jobs: int, seed: int, use_mlflow: bool,
+         label_delay: int = 0, label: str = LABEL) -> dict[str, Any]:
+    """Optuna TPE search on the initial window with a temporal validation split.
+
+    With a label delay the window ends `label_delay` periods before
+    `initial_end`, so tuning only sees outcomes known when the initial model
+    is deployed.
+    """
     import optuna
     from sklearn.metrics import roc_auc_score
 
     from churn_platform.train.search_space import suggest_params
 
     periods = sorted(df[PERIOD_COL].unique())
-    i0 = periods.index(initial_end)
+    i0 = periods.index(initial_end) - label_delay
     win = periods[max(0, i0 - window + 1): i0 + 1]
     val_p, tr_p = win[-val_periods:], win[:-val_periods]
     vocab = {c: sorted(df[c].dropna().astype(str).unique()) for c in CATEGORICAL_COLS}
     tr = df[df[PERIOD_COL].isin(tr_p)]
     va = df[df[PERIOD_COL].isin(val_p)]
-    Xtr, ytr = _cast_categories(tr[FEATURE_COLS], vocab), tr[LABEL].astype(int)
-    Xva, yva = _cast_categories(va[FEATURE_COLS], vocab), va[LABEL].astype(int)
+    Xtr, ytr = _cast_categories(tr[FEATURE_COLS], vocab), tr[label].astype(int)
+    Xva, yva = _cast_categories(va[FEATURE_COLS], vocab), va[label].astype(int)
     log.info("tuning on %d rows (%s..%s), validating on %d rows (%s..%s)",
              len(tr), tr_p[0], tr_p[-1], len(va), val_p[0], val_p[-1])
 
@@ -108,7 +114,8 @@ def tune(df: pd.DataFrame, initial_end: str, window: int, val_periods: int,
             "n_train": len(tr), "n_val": len(va)}
 
 
-def _register(res, tuned: dict[str, Any], summary: dict[str, Any]) -> dict[str, str]:
+def _register(res, tuned: dict[str, Any], summary: dict[str, Any],
+              alias_prefix: str = "") -> dict[str, str]:
     """Log every trained model to the registry and point one alias per policy at it."""
     import mlflow
     import mlflow.xgboost
@@ -118,8 +125,10 @@ def _register(res, tuned: dict[str, Any], summary: dict[str, Any]) -> dict[str, 
     client = mlflow.tracking.MlflowClient()
     versions: dict[str, str] = {}
     for mid, tm in sorted(res.models.items(), key=lambda kv: kv[1].end_period):
-        with mlflow.start_run(run_name=f"fit_{mid}", nested=True):
-            mlflow.log_params({"window_end": tm.end_period, "n_train": tm.n_train})
+        with mlflow.start_run(run_name=f"fit_{alias_prefix}{mid}", nested=True):
+            mlflow.log_params({"window_end": tm.end_period, "n_train": tm.n_train,
+                               "label_delay": res.config["label_delay"],
+                               "train_label": res.config["train_label_col"]})
             mlflow.log_metric("train_seconds", tm.train_seconds)
             info = mlflow.xgboost.log_model(tm.model, artifact_path="model",
                                             registered_model_name=MODEL_NAME,
@@ -128,7 +137,7 @@ def _register(res, tuned: dict[str, Any], summary: dict[str, Any]) -> dict[str, 
             client.set_model_version_tag(MODEL_NAME, versions[mid], "window_end",
                                          tm.end_period)
     for pol, models in res.live.items():
-        client.set_registered_model_alias(MODEL_NAME, pol.replace("_", "-"),
+        client.set_registered_model_alias(MODEL_NAME, alias_prefix + pol.replace("_", "-"),
                                           versions[models[-1]])
         with mlflow.start_run(run_name=f"policy_{pol}", nested=True):
             for step, row in enumerate(summary["per_period"][pol]):
@@ -153,6 +162,15 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--margin", type=float, default=0.002)
     ap.add_argument("--n-boot", type=int, default=1_000)
     ap.add_argument("--n-jobs", type=int, default=4)
+    ap.add_argument("--label-delay", type=int, default=0,
+                    help="periods before an outcome is known (12 = matured 36-month loans)")
+    ap.add_argument("--train-label", default=None,
+                    help="column to train and gate on (default: the evaluation label)")
+    ap.add_argument("--labels", type=Path, default=None,
+                    help="parquet with id plus extra label columns, joined on id")
+    ap.add_argument("--params-from", type=Path, default=None,
+                    help="reuse the tuned parameters of an earlier replay.json")
+    ap.add_argument("--out-name", default="replay.json")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--out", type=Path, default=REPO_ROOT / "docs" / "results")
     ap.add_argument("--mlflow-uri", default=None,
@@ -168,8 +186,14 @@ def main(argv: list[str] | None = None) -> int:
     else:
         df = pd.read_parquet(args.features)
         initial_end = args.initial_end
+    if args.labels is not None:
+        extra = pd.read_parquet(args.labels)
+        df = df.merge(extra, on="id", how="left", validate="one_to_one")
+    train_label = args.train_label or LABEL
 
     use_mlflow = not args.no_mlflow
+    stem = Path(args.out_name).stem
+    alias_prefix = "" if stem == "replay" else stem.replace("_", "-") + "-"
     if use_mlflow:
         import mlflow
 
@@ -178,17 +202,21 @@ def main(argv: list[str] | None = None) -> int:
             store = REPO_ROOT / "data" / "mlflow_replay"
             store.mkdir(parents=True, exist_ok=True)
             uri = f"sqlite:///{(store / 'mlflow.db').as_posix()}"
+            mlflow.set_tracking_uri(uri)
             if mlflow.get_experiment_by_name("loan-default-replay") is None:
-                mlflow.set_tracking_uri(uri)
                 mlflow.create_experiment("loan-default-replay",
                                          artifact_location=(store / "artifacts").as_uri())
         mlflow.set_tracking_uri(uri)
         mlflow.set_experiment("loan-default-replay")
-        mlflow.start_run(run_name=f"replay_{int(time.time())}")
+        mlflow.start_run(run_name=f"{Path(args.out_name).stem}_{int(time.time())}")
 
     t_start = time.perf_counter()
-    tuned = tune(df, initial_end, args.window, args.val_periods, args.n_trials,
-                 args.n_jobs, args.seed, use_mlflow)
+    if args.params_from is not None:
+        prev = json.loads(args.params_from.read_text())
+        tuned = {**prev["tuning"], "reused_from": args.params_from.name}
+    else:
+        tuned = tune(df, initial_end, args.window, args.val_periods, args.n_trials,
+                     args.n_jobs, args.seed, use_mlflow, args.label_delay, train_label)
     log.info("tuned params: %s (val AUC %.4f)", tuned["params"], tuned["best_val_auc"])
 
     def trainer(X: pd.DataFrame, y: pd.Series):
@@ -197,11 +225,13 @@ def main(argv: list[str] | None = None) -> int:
         return m
 
     cfg = ReplayConfig(window_periods=args.window, max_train_rows=args.max_train_rows,
-                       promotion_margin=args.margin, seed=args.seed)
+                       promotion_margin=args.margin, label_delay=args.label_delay,
+                       seed=args.seed)
     res = run_replay(df, period_col=PERIOD_COL, label_col=LABEL, feature_cols=FEATURE_COLS,
                      categorical_cols=CATEGORICAL_COLS, initial_end=initial_end,
                      trainer=trainer, policies=DEFAULT_POLICIES, cfg=cfg,
-                     last_period=args.last_period)
+                     last_period=args.last_period,
+                     train_label_col=None if train_label == LABEL else train_label)
     summary = summarize(res, n_boot=args.n_boot, seed=args.seed)
     decisions = decision_counts(res)
 
@@ -230,12 +260,12 @@ def main(argv: list[str] | None = None) -> int:
     }
     if use_mlflow:
         out["registry"] = {"model_name": MODEL_NAME,
-                           "versions": _register(res, tuned, summary)}
+                           "versions": _register(res, tuned, summary, alias_prefix)}
         mlflow.end_run()
     out["runtime_seconds"] = time.perf_counter() - t_start
 
     args.out.mkdir(parents=True, exist_ok=True)
-    path = args.out / "replay.json"
+    path = args.out / args.out_name
     path.write_text(json.dumps(out, indent=1, default=_json_default))
     log.info("wrote %s", path)
     for pol, o in summary["overall"].items():

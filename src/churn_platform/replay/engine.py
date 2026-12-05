@@ -23,8 +23,18 @@ rows excluded). Training is deterministic, so a candidate trained at the end
 of period t is the same model whichever policy asked for it, and it is trained
 once and cached.
 
-Labels are assumed known at the end of each period. For 36-month loans this
-is optimistic (a real lender waits for outcomes), which the report states.
+Label delay. With `label_delay = D`, a decision made at the end of period t
+can only use outcomes of periods up to t - D. A retrain then fits the window
+ending at t - D, the gate scores the gate slice of period t - D, and the
+initial model is fitted on the window ending at `initial_end - D`. Features
+are available at once, so scoring and the drift check are unchanged. With
+D = 0 outcomes are treated as known at the end of each period, which is
+optimistic for 36-month loans. A 36-month loan has matured 12 quarters after
+issue, so D = 12 is the realistic setting for the true default label.
+
+`train_label_col` lets training and the gate use a different label from the
+one used for evaluation, for example an early-default proxy that is known
+sooner than the final outcome. Evaluation always uses `label_col`.
 """
 
 from __future__ import annotations
@@ -76,6 +86,7 @@ class ReplayConfig:
     min_severe_features: int = 1
     promotion_margin: float = 0.002
     n_gate_bootstrap: int = 1_000
+    label_delay: int = 0
     seed: int = 0
 
 
@@ -128,6 +139,7 @@ def run_replay(
     policies: tuple[Policy, ...] = DEFAULT_POLICIES,
     cfg: ReplayConfig | None = None,
     last_period: str | None = None,
+    train_label_col: str | None = None,
 ) -> ReplayResult:
     cfg = cfg or ReplayConfig()
     all_periods = sorted(df[period_col].unique())
@@ -136,6 +148,9 @@ def run_replay(
     i0 = all_periods.index(initial_end)
     i_last = all_periods.index(last_period) if last_period else len(all_periods) - 1
     score_idx = list(range(i0 + 1, i_last + 1))
+    delay = cfg.label_delay
+    if delay < 0 or i0 - delay < 0:
+        raise ValueError(f"label_delay {delay} leaves no labelled period before {initial_end}")
     if not score_idx:
         raise ValueError("no periods left to replay after initial_end")
 
@@ -145,6 +160,7 @@ def run_replay(
     vocab = {c: sorted(df[c].dropna().astype(str).unique()) for c in categorical_cols}
     X_all = _cast_categories(df[feature_cols], vocab)
     y_all = df[label_col].astype(int).to_numpy()
+    y_fit = df[train_label_col or label_col].astype(int).to_numpy()
     period_rows = {p: np.flatnonzero(df[period_col].to_numpy() == p) for p in all_periods}
 
     models: dict[str, TrainedModel] = {}
@@ -163,7 +179,7 @@ def run_replay(
         if cfg.max_train_rows and len(rows) > cfg.max_train_rows:
             rows = np.sort(sub_rng.choice(rows, cfg.max_train_rows, replace=False))
         t0 = time.perf_counter()
-        model = trainer(X_all.iloc[rows], pd.Series(y_all[rows]))
+        model = trainer(X_all.iloc[rows], pd.Series(y_fit[rows]))
         secs = time.perf_counter() - t0
         ref_rows = rows
         if len(ref_rows) > cfg.drift_ref_rows:
@@ -196,7 +212,7 @@ def run_replay(
             }
         return drift_cache[key]
 
-    initial = get_model(i0)
+    initial = get_model(i0 - delay)
     periods = [all_periods[i] for i in score_idx]
     live: dict[str, list[str]] = {p.name: [] for p in policies}
     events: list[dict[str, Any]] = []
@@ -231,19 +247,25 @@ def run_replay(
                 or (pol.kind in ("drift", "drift_gate") and severe)
             )
             if want:
-                cand = get_model(ti)
+                cand = get_model(ti - delay)
+                if cand.model_id == current:
+                    ev["action"] = "no_new_data"  # schedule fired before new labels arrived
+                    events.append(ev)
+                    continue
                 if pol.kind == "drift_gate":
-                    gate = is_gate[period_rows[period]]
-                    yg = y_all[period_rows[period]][gate]
-                    pc = predict(cand.model_id, period)[gate]
-                    pch = predict(current, period)[gate]
+                    gp = all_periods[ti - delay]  # newest labelled period
+                    gate = is_gate[period_rows[gp]]
+                    yg = y_fit[period_rows[gp]][gate]
+                    pc = predict(cand.model_id, gp)[gate]
+                    pch = predict(current, gp)[gate]
                     point, lo, hi = paired_bootstrap_improvement(
                         yg, pc, pch, "auc", n_boot=cfg.n_gate_bootstrap,
                         seed=cfg.seed + ti)
                     dec = decide_promotion(auc_score(yg, pc), auc_score(yg, pch),
                                            gate_cfg, ci=(lo, hi), n_holdout=int(gate.sum()))
                     ev.update(gate_improvement=point, gate_ci_lower=lo, gate_ci_upper=hi,
-                              gate_n=int(gate.sum()), candidate=cand.model_id)
+                              gate_n=int(gate.sum()), gate_period=gp,
+                              candidate=cand.model_id)
                     if dec.promote:
                         ev["action"] = "promote"
                         current, since = cand.model_id, 0
@@ -268,5 +290,6 @@ def run_replay(
         models=models,
         drift=drift_cache,
         config={**asdict(cfg), "initial_end": initial_end,
+                "label_col": label_col, "train_label_col": train_label_col or label_col,
                 "policies": [asdict(p) for p in policies]},
     )
