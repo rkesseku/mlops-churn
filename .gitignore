@@ -55,3 +55,8 @@ logs/
 
 # OS
 Thumbs.db
+
+# Replay outputs that are not results
+data/mlflow_replay/
+data/replay_smoke/
+data/replay_run*.json

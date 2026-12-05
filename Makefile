@@ -104,6 +104,32 @@ retrain-dry-run:  ## Run only the drift gate and write a decision record (never 
 	@set -a; . ./.env; set +a; \
 		python -m churn_platform.retrain --reference $(REF_DATA) --current $(CUR_DATA) --dry-run
 
+# ---------- Real data: Lending Club replay ----------
+
+LC_PREPARED  ?= data/raw/lending_club_36m_2007_2015.parquet
+LC_FEATURES  ?= data/features/loans.parquet
+REPLAY_ARGS  ?=
+
+.PHONY: lc-download
+lc-download:  ## Fetch the Lending Club file (kaggle CLI + your own kaggle.json, or manual download)
+	$(PYTHON) -m churn_platform.data.lending_club download
+
+.PHONY: lc-prepare
+lc-prepare:  ## 36-month loans 2007-2015, resolved outcomes, default label -> data/raw/*.parquet
+	$(PYTHON) -m churn_platform.data.lending_club prepare
+
+.PHONY: lc-features
+lc-features:  ## Spark loan features -> data/features/loans.parquet (local Spark, 4 cores)
+	$(PYTHON) -m churn_platform.features.loans --input $(LC_PREPARED) --output $(LC_FEATURES) --pandas-write
+
+.PHONY: replay
+replay:  ## Replay never / schedule / drift / drift+gate / always policies quarter by quarter
+	$(PYTHON) -m churn_platform.replay --features $(LC_FEATURES) $(REPLAY_ARGS)
+
+.PHONY: replay-smoke
+replay-smoke:  ## Offline replay on synthetic loans (no download, not for results)
+	$(PYTHON) -m churn_platform.replay --synthetic --n-trials 2 --n-boot 50 --window 3 		--no-mlflow --out data/replay_smoke
+
 # ---------- Serving ----------
 
 .PHONY: serve
@@ -190,10 +216,3 @@ k8s-delete:  ## Delete everything the overlay created (including PVCs and the na
 .PHONY: k8s-retrain-now
 k8s-retrain-now:  ## Trigger the retrain CronJob once, immediately
 	kubectl -n mlops-churn create job --from=cronjob/churn-retrain churn-retrain-manual-$$(date +%s)
-
-# ---------- Coming in later phases ----------
-# features      Run Spark feature engineering job
-# train         Train an XGBoost model with Optuna and register in MLflow
-# serve         Start the FastAPI serving container
-# monitor-up    Start Prometheus + Grafana + drift exporter
-# demo-drift    End-to-end drift demo

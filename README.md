@@ -1,10 +1,81 @@
 # MLOps Churn Platform
 
-End-to-end machine learning system for predicting customer churn: synthetic
-data generation, Spark feature engineering, XGBoost with Optuna-tuned
-hyperparameters, MLflow tracking and model registry, FastAPI serving in
-Docker, Kubernetes manifests, Prometheus/Grafana monitoring, and drift-triggered
-retraining with a champion/challenger promotion gate.
+[![CI](https://github.com/rkesseku/mlops-churn/actions/workflows/ci.yml/badge.svg)](https://github.com/rkesseku/mlops-churn/actions/workflows/ci.yml)
+
+An end-to-end MLOps system (Spark features, Optuna-tuned XGBoost, MLflow
+registry, FastAPI in Docker, Kubernetes, Prometheus/Grafana) whose drift
+detection and champion/challenger retraining are tested on **real temporal
+drift**: 621,022 Lending Club loans issued 2007 to 2015, replayed quarter by
+quarter. The label is loan default. The platform was built for subscription
+churn, and the retraining question is the same for any risk score that ages:
+when should the live model be replaced?
+
+## Result on real drift
+
+The initial model is trained on loans issued in 2009 and 2010 and then scores
+20 later quarters (2011Q1 to 2015Q4, 603,589 loans) out of time. At the end of
+each quarter the platform's PSI/KS drift check compares that quarter with the
+live model's training data, and five policies decide whether to retrain. A
+retrain refits the tuned XGBoost on the latest 8 quarters. Intervals are 95%
+paired bootstraps over loans (1,000 draws).
+
+| Policy | Mean quarterly AUC | AUC gain vs. never | Mean AUPRC | Models trained | Deployed |
+|:--|:--|:--|:--|--:|--:|
+| Never retrain | 0.650 [0.647, 0.654] | | 0.205 | 0 | 0 |
+| Every 4 quarters | 0.670 [0.667, 0.674] | +0.020 [+0.018, +0.021] | 0.222 | 4 | 4 |
+| Drift-triggered | 0.675 [0.672, 0.679] | +0.025 [+0.023, +0.026] | 0.227 | 17 | 17 |
+| Drift-triggered + promotion gate | 0.670 [0.666, 0.673] | +0.019 [+0.018, +0.021] | 0.222 | 17 | 5 |
+| Every quarter (reference) | 0.675 [0.672, 0.679] | +0.025 [+0.023, +0.027] | 0.227 | 19 | 19 |
+
+What the replay shows:
+
+- **Retraining matters.** The frozen 2010 model falls to AUC 0.62 to 0.65 for
+  most of 2012 to 2014, while retrained models reach 0.70 by 2015. In the top
+  decile of predicted risk, quarterly retraining catches 17,867 defaults across
+  the 20 quarters against 15,103 for the frozen model.
+- **The drift check cannot tell quarters apart.** PSI above 0.25 fired on 17
+  of 19 quarter ends, driven by real changes in the book: Lending Club
+  repricing (`int_rate`), the whole-loan program that made `initial_list_status`
+  shift from 2012 on, and a changing purpose mix. Drift-triggered retraining
+  therefore behaves almost exactly like retraining every quarter, and the
+  trigger saves 2 of 19 fits.
+- **The promotion gate is too strict here.** It promoted 5 of 17 drift-triggered
+  candidates and rejected 12. Early gate slices were small (477 to 3,656 loans),
+  so the intervals were wide. Later, two candidates had positive lower bounds
+  (+0.0002, +0.0014) that still missed the 0.002 margin. The gated policy ends
+  level with the yearly schedule (difference −0.0003, 95% CI −0.0007 to
+  +0.0002) and 0.0055 AUC below ungated drift retraining (95% CI 0.0043 to
+  0.0067).
+- **Cost view.** Quarterly retraining beats the yearly schedule by
+  0.0054 AUC (95% CI 0.0043 to
+  0.0066) and catches 346 more top-decile defaults for 15 extra
+  fits (about 501 s of extra training on a laptop, 4 threads). Compute is cheap
+  at this scale, so the real price of a retrain is the validation and sign-off
+  behind each deployment.
+
+One assumption favours retraining: each quarter's outcomes are treated as
+known at the end of that quarter. A lender only learns whether a 36-month loan
+defaults over the following three years, so in practice the training data lag
+far more. Results, per-quarter metrics and every decision are in
+[`docs/results/replay.json`](docs/results/replay.json). The paper-style brief
+is [`docs/brief/brief.pdf`](docs/brief/brief.pdf).
+
+Reproduce (the Kaggle download needs your own sign-in):
+
+```bash
+pip install -e ".[dev]" pyspark
+make lc-download      # or save accepted_2007_to_2018Q4.csv.gz / archive.zip into data/raw/
+make lc-prepare       # 36-month loans 2007-2015, resolved outcomes, application-time columns
+make lc-features      # Spark feature job -> data/features/loans.parquet
+make replay           # tune, replay five policies, register models in MLflow, write replay.json
+Rscript docs/brief/make_figures.R
+```
+
+Data: Kaggle data set `wordsforthewise/lending-club`, file
+`accepted_2007_to_2018Q4.csv.gz`, listed CC0 and originally published by
+Lending Club. Raw files stay in the gitignored `data/raw/`. The synthetic
+customer generator (`generate/`) remains as the offline fallback for tests,
+CI and the docker-compose demo.
 
 ## Why this exists
 
@@ -12,15 +83,15 @@ Most ML projects stop at a notebook with a confusion matrix. Production ML
 systems have to answer harder questions: How do we retrain when the data
 distribution shifts? How do we know which model is in production? How do we
 roll back safely? How do we detect silent degradation before customers do?
-
-This project covers the full MLOps lifecycle on a problem with real business
-value. Every stage is wired together and reproducible locally.
+The replay above answers the first question with data, and the rest of the
+stack answers the others.
 
 ## Architecture
 
 ```
- synthetic data --> Spark features --> Optuna + XGBoost --> MLflow registry
- (generate/)        (features/)        (train/)             (Postgres + MinIO)
+ Lending Club  --> Spark features --> Optuna + XGBoost --> MLflow registry
+ (data/; synthetic   (features/)       (train/, replay/)    (Postgres + MinIO)
+  fallback generate/)
                                                                |        ^
                                       load @staging at startup |        |  promote: repoint
                                                                v        |  production + staging
@@ -36,14 +107,15 @@ value. Every stage is wired together and reproducible locally.
 
 | Stage | Code | Notes |
 |-------|------|-------|
-| Data | `src/churn_platform/generate/` | Synthetic customers, optional covariate/concept drift injection |
-| Features | `src/churn_platform/features/pipeline.py` | PySpark; writes train/val/gate/test parquet (60/15/10/15) |
+| Data | `src/churn_platform/data/`, `generate/` | Lending Club download and preparation, synthetic customers as offline fallback |
+| Features | `src/churn_platform/features/` | PySpark: `loans.py` for the loans (pandas mirror in `loan_columns.py`), `pipeline.py` for the synthetic customers |
 | Training | `src/churn_platform/train/` | Optuna (TPE) search, XGBoost, every trial logged to MLflow |
 | Registry | MLflow + Postgres + MinIO (docker compose) | Models referenced by alias (`staging`, `production`) |
 | Serving | `src/churn_platform/serve/` | FastAPI: `/predict`, `/predict_batch`, `/health`, `/metrics`, `/drift/score` |
 | Monitoring | `prometheus/`, `grafana/` | Prometheus scrapes serving; Grafana dashboard is provisioned |
 | Drift | `src/churn_platform/monitor/drift.py` | PSI + KS per feature; severity none / moderate / severe |
 | Retrain | `src/churn_platform/retrain/` | Drift gate, train, champion/challenger, promote, JSON decision record |
+| Replay | `src/churn_platform/replay/` | Time-forward replay of retraining policies with bootstrap CIs |
 | Kubernetes | `k8s/` | Kustomize base + local overlay (see below) |
 
 ## Quick start (docker compose)
@@ -169,6 +241,11 @@ parquet on the `churn-data` PVC.
 
 ## Testing and CI
 
+All tests run offline. The loan code is tested on a small synthetic stand-in with
+the same schema (`make_synthetic_loans`), and `make replay-smoke` runs the whole
+replay on it in under a minute. A Spark test checks the Spark loan features
+against the pandas mirror.
+
 ```bash
 make test-fast      # everything except Spark tests
 make test           # all tests (Spark/xgboost tests are skipped if those libs are missing)
@@ -200,6 +277,7 @@ Built incrementally. Each milestone has tests and/or a runnable demo.
   - [ ] Validated on a live cluster (manifests are rendered and schema-checked, not yet applied to a cluster)
   - [ ] Spark feature refresh bundled into the CronJob
   - [ ] Hot model reload in serving after promotion
+- [x] Milestone 10: Real temporal drift. Lending Club loans 2007 to 2015, Spark loan features, quarter-by-quarter replay of five retraining policies with paired bootstrap intervals, every model registered in MLflow
 
 ## License
 

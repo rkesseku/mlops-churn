@@ -1,5 +1,5 @@
-# Build brief figures from results.json (written by run_experiments.py).
-# Run from the repo root:  Rscript docs/brief/make_figures.R
+# Build brief figures from docs/results/replay.json (written by `python -m churn_platform.replay`).
+# Run from the repo root:  Rscript docs/brief/make_figures.R  [path/to/replay.json]
 # Charts are saved close to the size they print (figure width in brief.qmd x 6.3 in text column).
 
 suppressPackageStartupMessages({
@@ -13,7 +13,9 @@ here <- dirname(normalizePath(sub("^--file=", "", args[grep("^--file=", args)]))
 source(file.path(here, "theme_brief.R"))
 fig <- file.path(here, "figures")
 dir.create(fig, showWarnings = FALSE)
-R <- fromJSON(file.path(here, "results.json"), simplifyVector = FALSE)
+user_args <- commandArgs(trailingOnly = TRUE)
+res_path <- if (length(user_args)) user_args[1] else file.path(here, "..", "results", "replay.json")
+R <- fromJSON(res_path, simplifyVector = FALSE)
 
 NAVY <- BRIEF_PAL[["navy"]]; OCHRE <- BRIEF_PAL[["ochre"]]; BRICK <- BRIEF_PAL[["brick"]]
 TEAL <- BRIEF_PAL[["teal"]]; ARROW <- "#555555"
@@ -74,97 +76,90 @@ p <- hdr(p, 0.1, 4.45, "Serving and monitoring")
 p <- hdr(p, 0.1, 2.1, "Drift-triggered retraining (Kubernetes CronJob, daily)")
 save_brief(p, file.path(fig, "architecture.png"), width = 6.6, height = 3.85)
 
-# ---- drift PSI -------------------------------------------------------------
-sw <- R$drift_sweep
-rows_of <- function(s) do.call(rbind, lapply(sw[[s]], function(r)
-  data.frame(feature = r$feature, method = r$method, score = r$score, severity = r$severity)))
-strengths <- c("0.0", "0.3", "0.6", "1.0")
-all_rows <- do.call(rbind, lapply(strengths, function(s) cbind(strength = s, rows_of(s))))
-psi <- all_rows[all_rows$method == "psi", ]
-ord <- psi[psi$strength == "1.0", ]
-ord <- ord$feature[order(ord$score)]
-psi$feature <- factor(psi$feature, levels = ord)
-psi$strength <- factor(psi$strength, levels = strengths,
-                       labels = c("none (fresh)", "0.3", "0.6", "1.0"))
-ramp <- c("none (fresh)" = "#c4cad3", "0.3" = "#9db3d3", "0.6" = "#5f7fb0", "1.0" = NAVY)
-p1 <- ggplot(psi, aes(score, feature, fill = strength)) +
-  geom_col(position = position_dodge(width = 0.82), width = 0.8) +
-  geom_vline(xintercept = 0.10, linetype = "dashed", colour = OCHRE, linewidth = 0.45) +
-  geom_vline(xintercept = 0.25, linetype = "dashed", colour = BRICK, linewidth = 0.45) +
-  annotate("text", x = c(0.105, 0.255), y = length(ord) + 1.0, label = c("0.10 moderate", "0.25 severe"),
-           hjust = 0, size = 2.7, family = BRIEF_FONT, colour = BRIEF_INK) +
-  scale_fill_manual(values = ramp, breaks = names(ramp), name = "Drift strength") +
-  scale_x_continuous(expand = expansion(mult = c(0, 0.05))) +
-  scale_y_discrete(expand = expansion(add = c(0.6, 1.5))) +
-  labs(x = "PSI vs. baseline", y = NULL) +
-  theme_brief(base_size = 9, grid = "x") +
-  theme(legend.position = "inside", legend.position.inside = c(0.98, 0.03),
-        legend.justification = c(1, 0), legend.title = element_text(size = rel(0.85), colour = BRIEF_MUTE),
-        legend.background = element_rect(fill = "white", colour = NA),
-        legend.key.size = unit(0.65, "lines"), axis.line.x = element_blank(),
-        axis.text.y = element_text(size = rel(0.85)))
+# ---- replay results --------------------------------------------------------
+POL_LAB <- c(never = "Never retrain", schedule_4q = "Every 4 quarters", drift = "Drift-triggered",
+             drift_gate = "Drift + promotion gate", always = "Every quarter")
+POL_COL <- c(never = BRIEF_PAL[["slate"]], schedule_4q = OCHRE, drift = TEAL,
+             drift_gate = NAVY, always = BRIEF_PAL[["plum"]])
+pols <- names(R$summary$per_period)
+pp <- do.call(rbind, lapply(pols, function(pol) do.call(rbind, lapply(R$summary$per_period[[pol]],
+  function(r) data.frame(policy = pol, period = r$period, auc = r$auc, auprc = r$auprc,
+                         lo = r$auc_ci[[1]], hi = r$auc_ci[[2]], model = r$model)))))
+periods <- unique(pp$period)
+pp$t <- match(pp$period, periods)
+pp$policy <- factor(pp$policy, levels = names(POL_LAB))
+# a deployment marker wherever the live model changes
+pp <- pp[order(pp$policy, pp$t), ]
+pp$deployed <- ave(pp$model, pp$policy, FUN = function(m) c(FALSE, m[-1] != m[-length(m)])) == "TRUE"
+brk <- which(grepl("Q1$", periods))
+lab_q <- sub("Q1$", "", periods[brk])
 
-feat_set <- function(s, sev) unique(all_rows$feature[all_rows$strength == s & all_rows$severity == sev])
-fl <- do.call(rbind, lapply(strengths, function(s) {
-  sev <- feat_set(s, "severe"); mod <- setdiff(feat_set(s, "moderate"), sev)
-  data.frame(strength = s, part = c("severe", "moderate (only)"), n = c(length(sev), length(mod)))
-}))
-fl$strength <- factor(fl$strength, levels = strengths, labels = c("none", "0.3", "0.6", "1.0"))
-fl$part <- factor(fl$part, levels = c("moderate (only)", "severe"))
-tot <- aggregate(n ~ strength, fl, sum)
-p2 <- ggplot(fl, aes(strength, n, fill = part)) +
-  geom_col(width = 0.6) +
-  geom_text(data = tot, aes(strength, n + 0.1, label = n), inherit.aes = FALSE, vjust = 0,
-            size = 3.0, family = BRIEF_FONT, colour = BRIEF_INK) +
-  scale_fill_manual(values = c(severe = BRICK, "moderate (only)" = OCHRE),
-                    breaks = c("severe", "moderate (only)")) +
-  scale_y_continuous(limits = c(0, max(tot$n) + 1.2), breaks = function(l) seq(0, floor(l[2]), 1),
-                     expand = c(0, 0)) +
-  labs(x = "Drift strength", y = "Features flagged (PSI or KS)") +
-  theme_brief(base_size = 9) +
-  theme(legend.direction = "vertical")
-save_row(list(p1, p2), c(1.5, 1), file.path(fig, "drift_psi.png"), width = 6.2, height = 3.15)
+POL_LT <- c(never = "22", schedule_4q = "solid", drift = "solid", drift_gate = "solid",
+            always = "solid")
+g1 <- ggplot(pp, aes(t, auc, colour = policy, linetype = policy)) +
+  geom_line(linewidth = 0.55) +
+  geom_point(data = pp[pp$deployed, ], size = 1.5, shape = 16) +
+  scale_colour_manual(values = POL_COL, labels = POL_LAB) +
+  scale_linetype_manual(values = POL_LT, labels = POL_LAB) +
+  scale_x_continuous(breaks = brk, labels = lab_q, expand = expansion(add = 0.4)) +
+  scale_y_continuous(labels = label_number(accuracy = 0.01)) +
+  labs(x = "Issue quarter of the scored loans", y = "AUC on the quarter") +
+  theme_brief(base_size = 8.6) +
+  theme(legend.key.width = unit(0.9, "lines")) +
+  guides(colour = guide_legend(nrow = 2, byrow = TRUE), linetype = guide_legend(nrow = 2, byrow = TRUE))
+dr <- do.call(rbind, lapply(names(R$data$periods), function(p)
+  data.frame(period = p, n = R$data$periods[[p]]$n, rate = R$data$periods[[p]]$default_rate)))
+dr <- dr[dr$period %in% periods, ]
+dr$t <- match(dr$period, periods)
+g2 <- ggplot(dr, aes(t, rate)) +
+  geom_col(fill = BRIEF_BASE, width = 0.75) +
+  scale_x_continuous(breaks = brk, labels = lab_q, expand = expansion(add = 0.4)) +
+  scale_y_continuous(labels = label_percent(accuracy = 1), expand = expansion(mult = c(0, 0.08))) +
+  labs(x = "Issue quarter", y = "Default rate") +
+  theme_brief(base_size = 8.6)
+save_row(list(g1, g2), c(1.75, 1), file.path(fig, "replay_auc.png"), width = 6.4, height = 2.75)
 
-# ---- training --------------------------------------------------------------
-y <- unlist(R$roc$y); pr <- unlist(R$roc$p)
-# ROC curve and AUC (rank form, ties count one half, same as roc_auc_score in scikit-learn)
-o <- order(-pr); ys <- y[o]; ps <- pr[o]
-last <- c(diff(ps) != 0, TRUE)
-roc <- data.frame(fpr = c(0, cumsum(1 - ys)[last] / sum(1 - y)), tpr = c(0, cumsum(ys)[last] / sum(y)))
-rk <- rank(pr); n1 <- sum(y == 1); n0 <- sum(y == 0)
-auc <- (sum(rk[y == 1]) - n1 * (n1 + 1) / 2) / (n1 * n0)
+# ---- drift of the initial model's training data, per feature and quarter -----
+di <- R$drift_initial_model
+dd <- do.call(rbind, lapply(names(di), function(p)
+  data.frame(period = p, feature = names(di[[p]]), psi = unlist(di[[p]]))))
+dd$t <- match(dd$period, periods)
+top <- aggregate(psi ~ feature, dd, max)
+top <- top[order(-top$psi), "feature"][1:min(12, nrow(top))]
+dd <- dd[dd$feature %in% top, ]
+dd$feature <- factor(dd$feature, levels = rev(top))
+dd$band <- cut(dd$psi, c(-Inf, 0.10, 0.25, 0.5, Inf),
+               labels = c("< 0.10", "0.10 to 0.25", "0.25 to 0.50", "> 0.50"))
+g <- ggplot(dd, aes(t, feature, fill = band)) +
+  geom_tile(colour = "white", linewidth = 0.4) +
+  scale_fill_manual(values = c("< 0.10" = "#eef0f4", "0.10 to 0.25" = "#e7c98f",
+                               "0.25 to 0.50" = "#c47b5e", "> 0.50" = BRICK), drop = FALSE,
+                    name = "PSI vs. initial training data") +
+  scale_x_continuous(breaks = brk, labels = lab_q, expand = c(0, 0)) +
+  labs(x = "Issue quarter", y = NULL) +
+  theme_brief(base_size = 8.6, grid = "none") +
+  theme(axis.line.x = element_blank(), legend.title = element_text(size = rel(0.85), colour = BRIEF_MUTE))
+save_brief(g, file.path(fig, "drift_psi.png"), width = 6.3, height = 2.85)
 
-t <- unlist(R$trial_val_auc)
-tr <- data.frame(trial = seq_along(t) - 1, auc = t, best = cummax(t))
-g1 <- ggplot(tr, aes(trial)) +
-  geom_point(aes(y = auc, colour = "trial"), size = 1.4) +
-  geom_line(aes(y = best, colour = "best so far"), linewidth = 0.6) +
-  scale_colour_manual(values = c(trial = "#8c96a3", "best so far" = NAVY),
-                      breaks = c("trial", "best so far")) +
-  scale_x_continuous(breaks = tr$trial) +
-  scale_y_continuous(labels = label_number(accuracy = 0.002)) +
-  labs(x = "Optuna trial", y = "Validation AUC") +
-  theme_brief(base_size = 8.5) + theme(legend.key.width = unit(0.9, "lines"))
-g2 <- ggplot(roc, aes(fpr, tpr)) +
-  geom_abline(slope = 1, intercept = 0, linetype = "dashed", colour = "#8c96a3", linewidth = 0.4) +
-  geom_path(colour = NAVY, linewidth = 0.6) +
-  annotate("text", x = 0.97, y = 0.06, label = sprintf("Test AUC %.3f", auc), hjust = 1,
-           size = 2.8, family = BRIEF_FONT, colour = BRIEF_INK) +
-  scale_x_continuous(breaks = seq(0, 1, 0.5), expand = c(0.01, 0)) +
-  scale_y_continuous(breaks = seq(0, 1, 0.5), expand = c(0.01, 0)) +
-  coord_equal() +
-  labs(x = "False positive rate", y = "True positive rate") +
-  theme_brief(base_size = 8.5, grid = "both") + theme(axis.line.x = element_blank())
-imp <- unlist(R$importances)
-imp <- sort(imp)[max(1, length(imp) - 7):length(imp)]
-im <- data.frame(feature = factor(names(imp), levels = names(imp)), v = unname(imp))
-g3 <- ggplot(im, aes(v, feature)) +
-  geom_col(fill = NAVY, width = 0.65) +
-  scale_x_continuous(expand = expansion(mult = c(0, 0.05)), breaks = seq(0, 0.3, 0.1)) +
-  labs(x = "Importance", y = NULL) +
-  theme_brief(base_size = 8.5, grid = "x") +
-  theme(axis.line.x = element_blank(), axis.text.y = element_text(size = rel(0.85)))
-save_row(list(g1, g2, g3), c(1, 0.85, 1.25), file.path(fig, "training.png"), width = 6.2, height = 2.45)
+# ---- policy comparison: gain vs. never and number of retrains ------------------
+ov <- R$summary$overall; dc <- R$decisions
+pc <- do.call(rbind, lapply(pols, function(pol) data.frame(
+  policy = pol, gain = ov[[pol]]$diff_auc_vs_never, lo = ov[[pol]]$diff_auc_vs_never_ci[[1]],
+  hi = ov[[pol]]$diff_auc_vs_never_ci[[2]], trained = dc[[pol]]$retrains_trained,
+  deployed = dc[[pol]]$deployments)))
+pc$policy <- factor(pc$policy, levels = names(POL_LAB))
+pc$label <- sprintf("%s
+%d trained, %d deployed", POL_LAB[as.character(pc$policy)], pc$trained, pc$deployed)
+g <- ggplot(pc, aes(gain, reorder(label, -as.integer(policy)), colour = policy)) +
+  geom_vline(xintercept = 0, colour = "#9a9a9a", linewidth = 0.35) +
+  geom_errorbar(aes(xmin = lo, xmax = hi), width = 0.25, linewidth = 0.5, orientation = "y") +
+  geom_point(size = 1.9) +
+  scale_colour_manual(values = POL_COL, guide = "none") +
+  scale_x_continuous(labels = label_number(accuracy = 0.005)) +
+  labs(x = "Mean quarterly AUC minus never-retrain (95% bootstrap CI over loans)", y = NULL) +
+  theme_brief(base_size = 8.6, grid = "x") +
+  theme(axis.line.x = element_blank(), axis.text.y = element_text(size = rel(0.9), lineheight = 0.95))
+save_brief(g, file.path(fig, "policy_cost.png"), width = 6.3, height = 2.5)
 
 # ---- retrain decision flow -------------------------------------------------
 fnodes <- rbind(
