@@ -72,7 +72,7 @@ format:
 #align(center)[
   #set par(justify: false, first-line-indent: 0pt)
   #v(0.2em)
-  #text(size: 16.5pt, weight: "bold")[MLOps Churn Platform]
+  #text(size: 16.5pt, weight: "bold")[Retraining a Loan Model When Defaults Take Years to Show]
   #v(0.35em)
   #text(size: 11.5pt, style: "italic")[Drift detection and champion/challenger retraining on real Lending Club loans, with outcomes that arrive years late]
   #v(0.9em)
