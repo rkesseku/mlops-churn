@@ -47,7 +47,7 @@ format:
 #set page(
   header: context { if counter(page).get().first() > 1 [
     #set text(size: 8.5pt, fill: rgb("#555555"))
-    #smallcaps[R. Kesseku] #h(1fr) #emph[When the Answers Arrive Three Years Late]
+    #smallcaps[R. Kesseku] #h(1fr) #emph[Retraining a Loan Model When Defaults Take Years to Show]
     #v(-0.55em) #line(length: 100%, stroke: 0.4pt + rgb("#999999"))
   ] },
   numbering: "1",
