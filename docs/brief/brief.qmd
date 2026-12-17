@@ -72,7 +72,7 @@ format:
 #align(center)[
   #set par(justify: false, first-line-indent: 0pt)
   #v(0.1em)
-  #text(size: 16.5pt, weight: "bold")[Retraining a Loan Model When Defaults Take Years to Show]
+  #text(size: 16.5pt, weight: "bold", hyphenate: false)[End-to-End MLOps: Retraining a Loan Model When Defaults Take Years to Show]
   #v(0.3em)
   #text(size: 11.5pt, style: "italic")[Retraining a credit-risk model on real Lending Club loans with the outcomes a lender would really have had]
   #v(0.7em)
